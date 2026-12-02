@@ -1,5 +1,8 @@
 const NotificationProvider = require("./notification-provider");
 const axios = require("axios");
+// === ACK PATCH: add these two requires at the top of the file ===
+const { startPollingForToken } = require("../telegram-polling");
+// ================================================================
 
 class Telegram extends NotificationProvider {
     name = "telegram";
@@ -64,6 +67,33 @@ class Telegram extends NotificationProvider {
                 params.message_thread_id = notification.telegramMessageThreadID;
             }
 
+            // === ACK PATCH START ===
+            // Attach inline-keyboard "Acknowledge" button when monitor is DOWN and ackEnabled
+            const _isDown = heartbeatJSON && Number(heartbeatJSON.status) === 0;
+            const _ackEnabled =
+                monitorJSON != null &&
+                monitorJSON.ackEnabled !== false &&
+                monitorJSON.ackEnabled !== 0;
+
+            if (_isDown && _ackEnabled && monitorJSON?.id) {
+                params.reply_markup = {
+                    inline_keyboard: [
+                        [
+                            {
+                                text: "✅ รับทราบ (หยุดแจ้งเตือนซ้ำ)",
+                                callback_data: `ack:${monitorJSON.id}`,
+                            },
+                        ],
+                    ],
+                };
+            }
+
+            // Lazily start polling for this bot token (idempotent – safe to call every send)
+            if (notification.telegramBotToken) {
+                startPollingForToken(String(notification.telegramBotToken));
+            }
+            // === ACK PATCH END ===
+            
             if (notification.telegramUseTemplate) {
                 let monitorJSONCopy = monitorJSON;
                 let heartbeatJSONCopy = heartbeatJSON;

@@ -1713,6 +1713,27 @@
                                 />
                             </div>
 
+                            <!-- === ACK PATCH START === -->
+                            <div v-if="monitor.resendInterval > 0" class="my-3 form-check form-switch">
+                                <input
+                                    id="ack-enabled"
+                                    v-model="monitor.ackEnabled"
+                                    class="form-check-input"
+                                    type="checkbox"
+                                />
+                                <label class="form-check-label" for="ack-enabled">
+                                    {{ $t("Allow Telegram Acknowledge to Stop Resend") }}
+                                </label>
+                                <div class="form-text">
+                                    {{
+                                        $t(
+                                            "Show an Acknowledge button on DOWN alerts to stop repeated notifications until the monitor is UP again."
+                                        )
+                                    }}
+                                </div>
+                            </div>
+                            <!-- === ACK PATCH END === -->
+
                             <h2 v-if="monitor.type !== 'push'" class="mt-5 mb-2">{{ $t("Advanced") }}</h2>
 
                             <div
@@ -3316,6 +3337,7 @@ const monitorDefaults = {
     humanReadableInterval: timeDurationFormatter.secondsToHumanReadableFormat(60),
     retryInterval: 60,
     resendInterval: 0,
+    ackEnabled: true,
     maxretries: 0,
     retryOnlyOnStatusCodeFailure: false,
     notificationIDList: {},
@@ -4091,6 +4113,12 @@ message HealthCheckResponse {
 
                         this.monitor = res.monitor;
 
+                        // === ACK PATCH: backward-compat default for monitors created before this feature ===
+                        if (this.monitor.ackEnabled === undefined || this.monitor.ackEnabled === null) {
+                            this.monitor.ackEnabled = true;
+                        }
+                        // ==================================================================================
+                        
                         if (this.isClone) {
                             /*
                              * Cloning a monitor will include properties that can not be posted to backend

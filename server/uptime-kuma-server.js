@@ -213,6 +213,14 @@ class UptimeKumaServer {
         log.debug("DEBUG", "Current Time: " + dayjs.tz().format());
 
         await this.loadMaintenanceList();
+        // === ACK PATCH: start Telegram long polling for all configured bot tokens ===
+        try {
+            const { startAllPolling } = require("./telegram-polling");
+            await startAllPolling();
+        } catch (e) {
+            log.warn("server", "Could not start Telegram polling: " + e.message);
+        }
+        // ===========================================================================
     }
 
     /**

@@ -44,6 +44,9 @@ const {
 } = require("../util-server");
 const { R } = require("redbean-node");
 const { BeanModel } = require("redbean-node/dist/bean-model");
+// === ACK PATCH ===
+const { isMonitorAcknowledged, clearMonitorAcknowledged, getAckInfo } = require("../telegram-ack-state");
+// =================
 const { Notification } = require("../notification");
 const { Proxy } = require("../proxy");
 const { demoMode } = require("../config");
@@ -150,6 +153,7 @@ class Monitor extends BeanModel {
             retryInterval: this.retryInterval,
             retryOnlyOnStatusCodeFailure: Boolean(this.retry_only_on_status_code_failure),
             resendInterval: this.resendInterval,
+            ackEnabled: Boolean(this.ack_enabled),
             keyword: this.keyword,
             invertKeyword: this.isInvertKeyword(),
             expiryNotification: this.isEnabledExpiryNotification(),
@@ -995,15 +999,26 @@ class Monitor extends BeanModel {
                 if (bean.status === DOWN && this.resendInterval > 0) {
                     ++bean.downCount;
                     if (bean.downCount >= this.resendInterval) {
-                        // Send notification again, because we are still DOWN
-                        log.debug(
-                            "monitor",
-                            `[${this.name}] sendNotification again: Down Count: ${bean.downCount} | Resend Interval: ${this.resendInterval}`
-                        );
-                        await Monitor.sendNotification(isFirstBeat, this, bean);
+                        // === ACK PATCH START ===
+                        const _ackFeatureEnabled = this.ack_enabled !== false && this.ack_enabled !== 0;
+                        if (_ackFeatureEnabled && isMonitorAcknowledged(this.id)) {
+                            log.debug(
+                                "monitor",
+                                `[${this.name}] Skip resend – monitor is acknowledged (Down Count: ${bean.downCount})`
+                            );
+                            bean.downCount = 0;
+                        } else {
+                        // === ACK PATCH END ===
+                            // Send notification again, because we are still DOWN
+                            log.debug(
+                                "monitor",
+                                `[${this.name}] sendNotification again: Down Count: ${bean.downCount} | Resend Interval: ${this.resendInterval}`
+                            );
+                            await Monitor.sendNotification(isFirstBeat, this, bean);
 
-                        // Reset down count
-                        bean.downCount = 0;
+                            // Reset down count
+                            bean.downCount = 0;
+                        } // === ACK PATCH (closing brace) ===
                     }
                 }
             }
@@ -1456,6 +1471,11 @@ class Monitor extends BeanModel {
      * @returns {Promise<void>}
      */
     static async sendNotification(isFirstBeat, monitor, bean) {
+        // === ACK PATCH: clear acknowledged state when monitor recovers ===
+        if (bean.status === UP && monitor.id) {
+            clearMonitorAcknowledged(monitor.id);
+        }
+        // ================================================================
         if (!isFirstBeat || bean.status === DOWN) {
             const notificationList = await Monitor.getNotificationList(monitor);
 
@@ -1484,6 +1504,13 @@ class Monitor extends BeanModel {
                 .tz(heartbeatJSON["timezone"])
                 .format(SQL_DATETIME_FORMAT);
 
+            // === ACK PATCH: attach ack info for Liquid templates ===
+            const _ackInfo = monitor.id ? getAckInfo(monitor.id) : null;
+            heartbeatJSON["acknowledged"]   = Boolean(_ackInfo);
+            heartbeatJSON["acknowledgedBy"] = _ackInfo ? _ackInfo.ackedBy : null;
+            heartbeatJSON["acknowledgedAt"] = _ackInfo ? _ackInfo.ackedAt : null;
+            // =========================================================
+            
             // Calculate downtime tracking information when service comes back up
             // This makes downtime information available to all notification providers
             if (bean.status === UP && monitor.id) {
