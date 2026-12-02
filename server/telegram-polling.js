@@ -7,18 +7,31 @@
  *
  * Usage:
  *   startAllPolling()         – call once at server startup (reads all tokens from DB)
- *   startPollingForToken(t)   – call when a new Telegram notification is saved
+ *   startPollingForToken(t)   – call when a new Telegram notification is saved (idempotent)
  *   stopAllPolling()          – call on graceful shutdown
  */
 
-const { R } = require("redbean-node");
+const { R }   = require("redbean-node");
 const { log } = require("../src/util");
-const { setMonitorAcknowledged } = require("./telegram-ack-state");
+const {
+    setMonitorAcknowledged,
+    setOnClearCallback,
+    clearExpiredAcks,
+} = require("./telegram-ack-state");
 
 /** @type {Map<string, boolean>}  token → isRunning */
 const pollingTokens = new Map();
 
-// ─── Public API ──────────────────────────────────────────────────────────────
+// ─── On-clear: unpin when monitor recovers (UP) ───────────────────────────────
+// Registered once here so monitor.js never needs to know about Telegram.
+setOnClearCallback(async (monitorId, info) => {
+    if (info.chatId && info.messageId && info.botToken) {
+        log.info("telegram-polling", `Monitor #${monitorId} recovered – unpinning message`);
+        await _unpinMessage(info.botToken, info.chatId, info.messageId);
+    }
+});
+
+// ─── Public API ───────────────────────────────────────────────────────────────
 
 /**
  * Query DB for all Telegram bot tokens and start a polling loop per token.
@@ -51,9 +64,11 @@ async function startAllPolling() {
 
     log.info("telegram-polling", `Starting polling for ${tokens.size} Telegram bot token(s)`);
     for (const token of tokens) {
-        // Fire and forget – errors are caught inside the loop
         startPollingForToken(token);
     }
+
+    // Auto-unpin acks older than 30 days, checked every hour
+    _startCleanupInterval();
 }
 
 /**
@@ -67,25 +82,17 @@ function startPollingForToken(token) {
     }
     pollingTokens.set(token, true);
 
-    // Run the loop asynchronously – do not await
     _pollingLoop(token).catch((e) => {
         log.error("telegram-polling", `Unexpected error in polling loop: ${e.message}`);
         pollingTokens.set(token, false);
     });
 }
 
-/**
- * Stop polling for a specific token.
- * The current in-flight request will finish before the loop exits.
- * @param {string} token
- */
+/** @param {string} token */
 function stopPollingForToken(token) {
     pollingTokens.set(token, false);
 }
 
-/**
- * Stop all active polling loops.
- */
 function stopAllPolling() {
     for (const token of pollingTokens.keys()) {
         pollingTokens.set(token, false);
@@ -127,7 +134,6 @@ async function _pollingLoop(token) {
             const data = await res.json();
 
             if (!data.ok) {
-                // 401 = invalid token; stop this loop permanently
                 if (data.error_code === 401) {
                     log.warn("telegram-polling", `Invalid token ${shortToken}, stopping polling.`);
                     pollingTokens.set(token, false);
@@ -141,6 +147,7 @@ async function _pollingLoop(token) {
             for (const update of data.result ?? []) {
                 offset = update.update_id + 1;
                 if (update.callback_query) {
+                    // Fire-and-forget: errors logged but won't block the polling loop
                     _handleCallbackQuery(update.callback_query, token, baseUrl).catch((e) =>
                         log.error("telegram-polling", "handleCallbackQuery: " + e.message)
                     );
@@ -151,8 +158,7 @@ async function _pollingLoop(token) {
                 break; // intentional stop
             }
             if (e.name === "AbortError") {
-                // Normal timeout – just loop again
-                continue;
+                continue; // normal 30 s timeout, just loop again
             }
             log.warn("telegram-polling", `Polling error (${shortToken}), retrying in 5 s: ${e.message}`);
             await _sleep(5_000);
@@ -164,6 +170,14 @@ async function _pollingLoop(token) {
 
 /**
  * Process a single callback_query from Telegram.
+ *
+ * FIX – slow/hanging button:
+ *   answerCallbackQuery is fired WITHOUT await (fire-and-forget) with a 5 s
+ *   timeout. This immediately clears the spinner on the user's screen.
+ *   The heavier work (editMessageText, pinChatMessage) runs afterwards in the
+ *   background with their own independent timeouts so a slow Telegram API
+ *   never blocks the spinner from disappearing.
+ *
  * @param {object} callbackQuery
  * @param {string} botToken
  * @param {string} baseUrl
@@ -179,57 +193,109 @@ async function _handleCallbackQuery(callbackQuery, botToken, baseUrl) {
         return;
     }
 
-    const from = callbackQuery.from;
+    const from     = callbackQuery.from;
     const fromUser = from
-        ? ([from.first_name, from.last_name].filter(Boolean).join(" ") || from.username || String(from.id))
+        ? ([ from.first_name, from.last_name ].filter(Boolean).join(" ") || from.username || String(from.id))
         : "Unknown";
 
-    setMonitorAcknowledged(monitorId, {
-        ackedBy: fromUser,
-        chatId: callbackQuery.message?.chat?.id ?? null,
-        messageId: callbackQuery.message?.message_id ?? null,
-        botToken,
-    });
+    const chatId    = callbackQuery.message?.chat?.id    ?? null;
+    const messageId = callbackQuery.message?.message_id  ?? null;
 
+    setMonitorAcknowledged(monitorId, { ackedBy: fromUser, chatId, messageId, botToken });
     log.info("telegram-polling", `Monitor #${monitorId} acknowledged by "${fromUser}"`);
 
-    // 1. Close the loading spinner on the button
-    await fetch(`${baseUrl}/answerCallbackQuery`, {
-        method: "POST",
+    // ── 1. Dismiss spinner immediately (fire-and-forget, tight 5 s timeout) ──
+    //    Telegram requires answerCallbackQuery within 10 s or the button shows
+    //    an error. We do NOT await here so the rest of the function never delays
+    //    the spinner from disappearing.
+    fetch(`${baseUrl}/answerCallbackQuery`, {
+        method:  "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+        body:    JSON.stringify({
             callback_query_id: callbackQuery.id,
-            text: `✅ รับทราบ Monitor #${monitorId} แล้ว`,
-            show_alert: false,
+            text:              `✅ รับทราบ Monitor #${monitorId} แล้ว`,
+            show_alert:        false,
         }),
+        signal: AbortSignal.timeout(5_000),
+    }).catch(() => {}); // spinner-clear is best-effort
+
+    // ── 2. Edit original message + Pin – run in parallel in background ────────
+    if (!chatId || !messageId) {
+        return;
+    }
+
+    const originalText = callbackQuery.message?.text ?? callbackQuery.message?.caption ?? "";
+    //const updatedText  =
+        //`${originalText}\n\n✅ <b>รับทราบแล้วโดย:</b> ${_escapeHtml(fromUser)} (หยุดแจ้งเตือนซ้ำ)`;
+
+    const updatedText  =
+        `${originalText}\n\n✅ (หยุดแจ้งเตือนซ้ำ)`;
+
+    // Edit text + remove button
+    const editPromise = fetch(`${baseUrl}/editMessageText`, {
+        method:  "POST",
+        headers: { "Content-Type": "application/json" },
+        body:    JSON.stringify({
+            chat_id:      chatId,
+            message_id:   messageId,
+            text:         updatedText,
+            parse_mode:   "HTML",
+            reply_markup: { inline_keyboard: [] },
+        }),
+        signal: AbortSignal.timeout(10_000),
     }).catch(() => {});
 
-    // 2. Edit the original message: append ack info + remove inline keyboard
-    const chatId = callbackQuery.message?.chat?.id;
-    const messageId = callbackQuery.message?.message_id;
+    // Pin the message so it's easy to find
+    const pinPromise = fetch(`${baseUrl}/pinChatMessage`, {
+        method:  "POST",
+        headers: { "Content-Type": "application/json" },
+        body:    JSON.stringify({
+            chat_id:              chatId,
+            message_id:           messageId,
+            disable_notification: true,   // silent pin – no extra notification
+        }),
+        signal: AbortSignal.timeout(10_000),
+    }).catch(() => {}); // bot may not have admin rights – silent failure is fine
 
-    if (chatId && messageId) {
-        const originalText = callbackQuery.message?.text ?? callbackQuery.message?.caption ?? "";
-        const updatedText = `${originalText}\n\n✅ <b>รับทราบแล้วโดย:</b> ${_escapeHtml(fromUser)} (หยุดแจ้งเตือนซ้ำ)`;
-
-        await fetch(`${baseUrl}/editMessageText`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                chat_id: chatId,
-                message_id: messageId,
-                text: updatedText,
-                parse_mode: "HTML",
-                reply_markup: { inline_keyboard: [] },
-            }),
-        }).catch(() => {});
-    }
+    // Run both in parallel; neither blocks anything else
+    await Promise.allSettled([ editPromise, pinPromise ]);
 }
 
 /**
- * Escape characters that have special meaning in HTML (Telegram parse_mode=HTML)
- * @param {string} str
- * @returns {string}
+ * Unpin a previously pinned message.
+ * @param {string} botToken
+ * @param {number} chatId
+ * @param {number} messageId
+ */
+async function _unpinMessage(botToken, chatId, messageId) {
+    await fetch(`https://api.telegram.org/bot${botToken}/unpinChatMessage`, {
+        method:  "POST",
+        headers: { "Content-Type": "application/json" },
+        body:    JSON.stringify({ chat_id: chatId, message_id: messageId }),
+        signal:  AbortSignal.timeout(10_000),
+    }).catch(() => {}); // silent – unpin failure must never crash anything
+}
+
+/**
+ * Run hourly: unpin and clear ack entries that are older than 30 days.
+ */
+function _startCleanupInterval() {
+    setInterval(() => {
+        clearExpiredAcks((monitorId, info) => {
+            log.info(
+                "telegram-polling",
+                `Monitor #${monitorId} ack expired (>30 days) – unpinning and clearing`
+            );
+            if (info.chatId && info.messageId && info.botToken) {
+                _unpinMessage(info.botToken, info.chatId, info.messageId).catch(() => {});
+            }
+        });
+    }, 60 * 60 * 1000); // every 1 hour
+}
+
+/**
+ * Escape characters that have special meaning in Telegram HTML parse mode.
+ * @param {string} str @returns {string}
  */
 function _escapeHtml(str) {
     return String(str)
