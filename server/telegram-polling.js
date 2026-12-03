@@ -15,13 +15,16 @@ const { R }   = require("redbean-node");
 const { log } = require("../src/util");
 const {
     setMonitorAcknowledged,
-    getAckInfo,
+    ACK_TTL_MS,
     setOnClearCallback,
     clearExpiredAcks,
 } = require("./telegram-ack-state");
 
 /** @type {Map<string, boolean>}  token → isRunning */
 const pollingTokens = new Map();
+
+/** @type {NodeJS.Timeout|null} hourly ack-cleanup timer (single instance) */
+let _cleanupTimer = null;
 
 // ─── On-clear: unpin when monitor recovers (UP) ───────────────────────────────
 // Registered once here so monitor.js never needs to know about Telegram.
@@ -42,7 +45,8 @@ setOnClearCallback(async (monitorId, info) => {
 async function startAllPolling() {
     let rows;
     try {
-        rows = await R.getAll("SELECT DISTINCT config FROM notification WHERE type = 'telegram'");
+        // ตาราง notification ไม่มีคอลัมน์ type (ชนิดอยู่ใน JSON ของ config) จึงดึง config มากรองใน JS
+        rows = await R.getAll("SELECT config FROM notification");
     } catch (e) {
         log.error("telegram-polling", "startAllPolling: DB query failed – " + e.message);
         return;
@@ -52,7 +56,7 @@ async function startAllPolling() {
     for (const row of rows) {
         try {
             const cfg = typeof row.config === "string" ? JSON.parse(row.config) : row.config;
-            if (cfg?.telegramBotToken) {
+            if (cfg?.telegramBotToken && (!cfg.type || cfg.type === "telegram")) {
                 tokens.add(String(cfg.telegramBotToken));
             }
         } catch { /* malformed JSON – skip */ }
@@ -68,7 +72,7 @@ async function startAllPolling() {
         startPollingForToken(token);
     }
 
-    // Auto-unpin acks older than 30 days, checked every hour
+    // Auto-unpin acks older than 7 days (ACK_TTL_MS), checked every hour
     _startCleanupInterval();
 }
 
@@ -82,6 +86,7 @@ function startPollingForToken(token) {
         return; // already running
     }
     pollingTokens.set(token, true);
+    _startCleanupInterval(); // idempotent – ensures cleanup runs even if tokens are added after startup
 
     _pollingLoop(token).catch((e) => {
         log.error("telegram-polling", `Unexpected error in polling loop: ${e.message}`);
@@ -97,6 +102,10 @@ function stopPollingForToken(token) {
 function stopAllPolling() {
     for (const token of pollingTokens.keys()) {
         pollingTokens.set(token, false);
+    }
+    if (_cleanupTimer) {
+        clearInterval(_cleanupTimer);
+        _cleanupTimer = null;
     }
     log.info("telegram-polling", "All polling loops stopped.");
 }
@@ -199,71 +208,86 @@ async function _handleCallbackQuery(callbackQuery, botToken, baseUrl) {
         ? ([ from.first_name, from.last_name ].filter(Boolean).join(" ") || from.username || String(from.id))
         : "Unknown";
 
-    const chatId    = callbackQuery.message?.chat?.id    ?? null;
-    const messageId = callbackQuery.message?.message_id  ?? null;
+    const chatId    = callbackQuery.message?.chat?.id   ?? null;
+    const messageId = callbackQuery.message?.message_id ?? null;
 
-    const prev = getAckInfo(monitorId);
-    setMonitorAcknowledged(monitorId, { ackedBy: fromUser, chatId, messageId, botToken });
-    if (prev?.botToken && prev.chatId && prev.messageId && prev.messageId !== messageId) {
-        _unpinMessage(prev.botToken, prev.chatId, prev.messageId); // กันหมุดเก่าค้าง
+    const { created, current, replaced } = setMonitorAcknowledged(
+        monitorId, { ackedBy: fromUser, chatId, messageId, botToken }
+    );
+
+    // ack เก่าที่หมดอายุแต่ยังไม่ถูก cleanup ถูกเขียนทับ -> ปล่อยหมุดเก่า กันค้าง
+    if (replaced?.chatId && replaced.messageId && replaced.botToken) {
+        _unpinMessage(replaced.botToken, replaced.chatId, replaced.messageId);
     }
-    log.info("telegram-polling", `Monitor #${monitorId} acknowledged by "${fromUser}"`);
 
-    // ── 1. Dismiss spinner immediately (fire-and-forget, tight 5 s timeout) ──
-    //    Telegram requires answerCallbackQuery within 10 s or the button shows
-    //    an error. We do NOT await here so the rest of the function never delays
-    //    the spinner from disappearing.
+    const daysLeft = Math.max(
+        1, Math.ceil((Date.parse(current.ackedAt) + ACK_TTL_MS - Date.now()) / 86_400_000)
+    );
+
+    if (created) {
+        log.info("telegram-polling", `Monitor #${monitorId} acknowledged by "${fromUser}"`);
+    } else {
+        log.info("telegram-polling",
+            `Monitor #${monitorId} already acknowledged by "${current.ackedBy}" – ` +
+            `duplicate press by "${fromUser}" ignored (no re-pin)`);
+    }
+
+    // 1. เคลียร์ spinner ทันที (fire-and-forget)
     fetch(`${baseUrl}/answerCallbackQuery`, {
         method:  "POST",
         headers: { "Content-Type": "application/json" },
         body:    JSON.stringify({
             callback_query_id: callbackQuery.id,
-            text:              `✅ รับทราบ Monitor #${monitorId} แล้ว`,
-            show_alert:        false,
+            text: (created
+                ? `✅ รับทราบ Monitor #${monitorId} แล้ว`
+                : `ℹ️ Monitor #${monitorId} ถูกรับทราบไปแล้วโดย ${current.ackedBy}`).slice(0, 190),
+            show_alert: false,
         }),
         signal: AbortSignal.timeout(5_000),
-    }).catch(() => {}); // spinner-clear is best-effort
+    }).catch(() => {});
 
-    // ── 2. Edit original message + Pin – run in parallel in background ────────
     if (!chatId || !messageId) {
         return;
     }
 
-    const originalText = callbackQuery.message?.text ?? callbackQuery.message?.caption ?? "";
-    //const updatedText  =
-        //`${originalText}\n\n✅ <b>รับทราบแล้วโดย:</b> ${_escapeHtml(fromUser)} (หยุดแจ้งเตือนซ้ำ)`;
+    // ข้อความจาก Telegram เป็น plain text ต้อง escape ก่อนส่งกลับด้วย parse_mode HTML
+    // (ไม่งั้นข้อความที่มี < > & ทำให้ edit ล้มเหลวเงียบๆ และปุ่มไม่หาย)
+    const originalText = _escapeHtml(callbackQuery.message?.text ?? callbackQuery.message?.caption ?? "");
+    const suffix = created
+        ? `✅ (หยุดแจ้งเตือนซ้ำ อีก ${daysLeft} วัน)`
+        : `✅ รับทราบไปแล้วก่อนหน้านี้ (หยุดแจ้งเตือนซ้ำ อีก ${daysLeft} วัน)`;
 
-    const updatedText  =
-        `${originalText}\n\n✅ (หยุดแจ้งเตือนซ้ำ 7 วัน)`;
+    // 2. แก้ข้อความ + เอาปุ่มออก (ทั้งกรณีใหม่และกดซ้ำ ปุ่มของข้อความเก่าจะได้หายไป)
+    const tasks = [
+        fetch(`${baseUrl}/editMessageText`, {
+            method:  "POST",
+            headers: { "Content-Type": "application/json" },
+            body:    JSON.stringify({
+                chat_id:      chatId,
+                message_id:   messageId,
+                text:         `${originalText}\n\n${suffix}`,
+                parse_mode:   "HTML",
+                reply_markup: { inline_keyboard: [] },
+            }),
+            signal: AbortSignal.timeout(10_000),
+        }).catch(() => {}),
+    ];
 
-    // Edit text + remove button
-    const editPromise = fetch(`${baseUrl}/editMessageText`, {
-        method:  "POST",
-        headers: { "Content-Type": "application/json" },
-        body:    JSON.stringify({
-            chat_id:      chatId,
-            message_id:   messageId,
-            text:         updatedText,
-            parse_mode:   "HTML",
-            reply_markup: { inline_keyboard: [] },
-        }),
-        signal: AbortSignal.timeout(10_000),
-    }).catch(() => {});
+    // 3. ปักหมุดเฉพาะ ack ใหม่เท่านั้น
+    if (created) {
+        tasks.push(
+            fetch(`${baseUrl}/pinChatMessage`, {
+                method:  "POST",
+                headers: { "Content-Type": "application/json" },
+                body:    JSON.stringify({
+                    chat_id: chatId, message_id: messageId, disable_notification: true,
+                }),
+                signal: AbortSignal.timeout(10_000),
+            }).catch(() => {})
+        );
+    }
 
-    // Pin the message so it's easy to find
-    const pinPromise = fetch(`${baseUrl}/pinChatMessage`, {
-        method:  "POST",
-        headers: { "Content-Type": "application/json" },
-        body:    JSON.stringify({
-            chat_id:              chatId,
-            message_id:           messageId,
-            disable_notification: true,   // silent pin – no extra notification
-        }),
-        signal: AbortSignal.timeout(10_000),
-    }).catch(() => {}); // bot may not have admin rights – silent failure is fine
-
-    // Run both in parallel; neither blocks anything else
-    await Promise.allSettled([ editPromise, pinPromise ]);
+    await Promise.allSettled(tasks);
 }
 
 /**
@@ -281,9 +305,8 @@ async function _unpinMessage(botToken, chatId, messageId) {
     }).catch(() => {}); // silent – unpin failure must never crash anything
 }
 
-let _cleanupTimer = null;
 /**
- * Run hourly: unpin and clear ack entries that are older than 30 days.
+ * Run hourly: unpin and clear ack entries older than ACK_TTL_MS (7 days).
  */
 function _startCleanupInterval() {
     if (_cleanupTimer) return;
@@ -291,7 +314,7 @@ function _startCleanupInterval() {
         clearExpiredAcks((monitorId, info) => {
             log.info(
                 "telegram-polling",
-                `Monitor #${monitorId} ack expired (>30 days) – unpinning and clearing`
+                `Monitor #${monitorId} ack expired (>7 days) – unpinning and clearing`
             );
             if (info.chatId && info.messageId && info.botToken) {
                 _unpinMessage(info.botToken, info.chatId, info.messageId).catch(() => {});

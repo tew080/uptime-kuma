@@ -34,22 +34,25 @@ function isMonitorAcknowledged(monitorId) {
 
 const ACK_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /**
- * @param {number|string} monitorId
- * @param {{ ackedBy?: string, chatId?: number, messageId?: number, botToken?: string }} info
+ * @returns {{created: boolean, current: object, replaced: object|null}}
+ *   created=false : ack เดิมยังไม่หมดอายุ -> ไม่แตะอะไรเลย (คงผู้กด/เวลา/ข้อความที่ปักหมุด)
+ *   replaced      : ack เดิมที่หมดอายุแล้วแต่ cleanup รายชั่วโมงยังไม่รัน ถูกเขียนทับ (ผู้เรียกต้อง unpin หมุดเก่า)
  */
 function setMonitorAcknowledged(monitorId, info) {
     const id   = Number(monitorId);
-    const prev = acknowledgedMonitors.get(id);
-    // ack เดิมที่ยังไม่หมดอายุ: คงเวลา/ผู้กดเดิม (ไม่ต่ออายุ)
-    // ถ้าหมดอายุแล้วแต่ cleanup ยังไม่รัน (รันทุก 1 ชม.) ให้นับเป็น ack ใหม่ ไม่งั้นจะหมดอายุทันทีรอบหน้า
-    const live = prev && (Date.now() - Date.parse(prev.ackedAt)) <= ACK_TTL_MS ? prev : null;
-    acknowledgedMonitors.set(id, {
-        ackedBy:   live?.ackedBy ?? info.ackedBy ?? "Unknown",
-        ackedAt:   live?.ackedAt ?? new Date().toISOString(),
+    const prev = acknowledgedMonitors.get(id) ?? null;
+    if (prev && (Date.now() - Date.parse(prev.ackedAt)) <= ACK_TTL_MS) {
+        return { created: false, current: prev, replaced: null };
+    }
+    const current = {
+        ackedBy:   info.ackedBy   ?? "Unknown",
+        ackedAt:   new Date().toISOString(),
         chatId:    info.chatId    ?? null,
         messageId: info.messageId ?? null,
         botToken:  info.botToken  ?? "",
-    });
+    };
+    acknowledgedMonitors.set(id, current);
+    return { created: true, current, replaced: prev };
 }
 
 /**
