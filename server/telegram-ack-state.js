@@ -32,14 +32,20 @@ function isMonitorAcknowledged(monitorId) {
     return acknowledgedMonitors.has(Number(monitorId));
 }
 
+const ACK_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * @param {number|string} monitorId
  * @param {{ ackedBy?: string, chatId?: number, messageId?: number, botToken?: string }} info
  */
 function setMonitorAcknowledged(monitorId, info) {
-    acknowledgedMonitors.set(Number(monitorId), {
-        ackedBy:   info.ackedBy   ?? "Unknown",
-        ackedAt:   new Date().toISOString(),
+    const id   = Number(monitorId);
+    const prev = acknowledgedMonitors.get(id);
+    // ack เดิมที่ยังไม่หมดอายุ: คงเวลา/ผู้กดเดิม (ไม่ต่ออายุ)
+    // ถ้าหมดอายุแล้วแต่ cleanup ยังไม่รัน (รันทุก 1 ชม.) ให้นับเป็น ack ใหม่ ไม่งั้นจะหมดอายุทันทีรอบหน้า
+    const live = prev && (Date.now() - Date.parse(prev.ackedAt)) <= ACK_TTL_MS ? prev : null;
+    acknowledgedMonitors.set(id, {
+        ackedBy:   live?.ackedBy ?? info.ackedBy ?? "Unknown",
+        ackedAt:   live?.ackedAt ?? new Date().toISOString(),
         chatId:    info.chatId    ?? null,
         messageId: info.messageId ?? null,
         botToken:  info.botToken  ?? "",
@@ -72,12 +78,11 @@ function getAckInfo(monitorId) {
  * @param {(monitorId: number, info: object) => void} onExpired
  */
 function clearExpiredAcks(onExpired) {
-    const THIRTY_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
     const now = Date.now();
 
     for (const [ monitorId, info ] of acknowledgedMonitors.entries()) {
         const age = now - new Date(info.ackedAt).getTime();
-        if (age > THIRTY_DAYS_MS) {
+        if (age > ACK_TTL_MS) {
             acknowledgedMonitors.delete(monitorId);
             if (typeof onExpired === "function") {
                 onExpired(monitorId, info);
@@ -87,6 +92,7 @@ function clearExpiredAcks(onExpired) {
 }
 
 module.exports = {
+    ACK_TTL_MS,
     isMonitorAcknowledged,
     setMonitorAcknowledged,
     clearMonitorAcknowledged,

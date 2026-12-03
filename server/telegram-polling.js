@@ -15,6 +15,7 @@ const { R }   = require("redbean-node");
 const { log } = require("../src/util");
 const {
     setMonitorAcknowledged,
+    getAckInfo,
     setOnClearCallback,
     clearExpiredAcks,
 } = require("./telegram-ack-state");
@@ -201,7 +202,11 @@ async function _handleCallbackQuery(callbackQuery, botToken, baseUrl) {
     const chatId    = callbackQuery.message?.chat?.id    ?? null;
     const messageId = callbackQuery.message?.message_id  ?? null;
 
+    const prev = getAckInfo(monitorId);
     setMonitorAcknowledged(monitorId, { ackedBy: fromUser, chatId, messageId, botToken });
+    if (prev?.botToken && prev.chatId && prev.messageId && prev.messageId !== messageId) {
+        _unpinMessage(prev.botToken, prev.chatId, prev.messageId); // กันหมุดเก่าค้าง
+    }
     log.info("telegram-polling", `Monitor #${monitorId} acknowledged by "${fromUser}"`);
 
     // ── 1. Dismiss spinner immediately (fire-and-forget, tight 5 s timeout) ──
@@ -276,11 +281,13 @@ async function _unpinMessage(botToken, chatId, messageId) {
     }).catch(() => {}); // silent – unpin failure must never crash anything
 }
 
+let _cleanupTimer = null;
 /**
  * Run hourly: unpin and clear ack entries that are older than 30 days.
  */
 function _startCleanupInterval() {
-    setInterval(() => {
+    if (_cleanupTimer) return;
+    _cleanupTimer = setInterval(() => {
         clearExpiredAcks((monitorId, info) => {
             log.info(
                 "telegram-polling",
