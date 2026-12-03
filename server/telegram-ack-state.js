@@ -67,12 +67,12 @@ function getAckInfo(monitorId) {
 }
 
 /**
- * Find and clear all entries older than 30 days, calling onExpired for each.
+ * Find and clear all entries older than 7 days, calling onExpired for each.
  * Called from telegram-polling.js on a hourly interval.
  * @param {(monitorId: number, info: object) => void} onExpired
  */
 function clearExpiredAcks(onExpired) {
-    const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+    const THIRTY_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
     const now = Date.now();
 
     for (const [ monitorId, info ] of acknowledgedMonitors.entries()) {

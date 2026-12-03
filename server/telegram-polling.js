@@ -229,7 +229,7 @@ async function _handleCallbackQuery(callbackQuery, botToken, baseUrl) {
         //`${originalText}\n\n✅ <b>รับทราบแล้วโดย:</b> ${_escapeHtml(fromUser)} (หยุดแจ้งเตือนซ้ำ)`;
 
     const updatedText  =
-        `${originalText}\n\n✅ (หยุดแจ้งเตือนซ้ำ 1 เดือน)`;
+        `${originalText}\n\n✅ (หยุดแจ้งเตือนซ้ำ 7 วัน)`;
 
     // Edit text + remove button
     const editPromise = fetch(`${baseUrl}/editMessageText`, {
