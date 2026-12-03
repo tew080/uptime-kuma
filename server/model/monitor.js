@@ -967,6 +967,12 @@ class Monitor extends BeanModel {
 
             bean.retries = retries;
 
+            // === ACK PATCH: ล้าง ack เมื่อเป็น UP ไม่ว่าจะมาทางไหน (รวม MAINTENANCE -> UP ที่ไม่ผ่าน sendNotification) ===
+            if (bean.status === UP && this.id && isMonitorAcknowledged(this.id)) {
+                log.debug("monitor", `[${this.name}] UP – clearing Telegram acknowledgement`);
+                clearMonitorAcknowledged(this.id);
+            }
+
             log.debug("monitor", `[${this.name}] Check isImportant`);
             let isImportant = Monitor.isImportantBeat(isFirstBeat, previousBeat?.status, bean.status);
 
