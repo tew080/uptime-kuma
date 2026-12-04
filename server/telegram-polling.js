@@ -30,10 +30,15 @@ let _cleanupTimer = null;
 
 // ─── On-clear: unpin when monitor recovers (UP) ───────────────────────────────
 // Registered once here so monitor.js never needs to know about Telegram.
-setOnClearCallback(async (monitorId, info) => {
+setOnClearCallback(async (monitorId, info, reason) => {
     if (info.chatId && info.messageId && info.botToken) {
-        log.info("telegram-polling", `Monitor #${monitorId} recovered – unpinning message`);
+        log.info("telegram-polling", `Monitor #${monitorId} ${reason} – unpinning message`);
         await _unpinMessage(info.botToken, info.chatId, info.messageId);
+        // กลับมา UP: เอาปุ่ม "ยกเลิกรับทราบ" ออกจากข้อความที่เคยปักหมุด (กันกดค้าง)
+        // ถ้าเป็นการยกเลิกโดยผู้ใช้ handler จะคืนปุ่มเดิมเอง จึงไม่แตะ
+        if (reason !== "cancelled") {
+            await _removeButtons(info.botToken, info.chatId, info.messageId);
+        }
     }
 });
 
@@ -350,7 +355,7 @@ async function _handleUndoAck(callbackQuery, baseUrl) {
         return;
     }
 
-    clearMonitorAcknowledged(monitorId); // unpin หมุดผ่าน on-clear callback
+    clearMonitorAcknowledged(monitorId, "cancelled"); // unpin หมุดผ่าน on-clear callback
     log.info("telegram-polling", `Monitor #${monitorId} acknowledgement cancelled by "${fromUser}"`);
     answer(`↩️ ยกเลิกการรับทราบ Monitor #${monitorId} แล้ว`);
 
@@ -368,30 +373,62 @@ async function _handleUndoAck(callbackQuery, baseUrl) {
  * @param {number} messageId
  */
 async function _unpinMessage(botToken, chatId, messageId) {
-    await fetch(`https://api.telegram.org/bot${botToken}/unpinChatMessage`, {
-        method:  "POST",
-        headers: { "Content-Type": "application/json" },
-        body:    JSON.stringify({ chat_id: chatId, message_id: messageId }),
-        signal:  AbortSignal.timeout(10_000),
-    }).catch(() => {}); // silent – unpin failure must never crash anything
+    // ไม่ throw เด็ดขาด (ห้ามกระทบการกู้คืนของ monitor) แต่ log สาเหตุไว้ตรวจสอบ
+    try {
+        const res = await fetch(`https://api.telegram.org/bot${botToken}/unpinChatMessage`, {
+            method:  "POST",
+            headers: { "Content-Type": "application/json" },
+            body:    JSON.stringify({ chat_id: chatId, message_id: messageId }),
+            signal:  AbortSignal.timeout(10_000),
+        });
+        const d = await res.json().catch(() => null);
+        if (!d?.ok) {
+            log.warn("telegram-polling",
+                `unpinChatMessage failed (chat ${chatId}, msg ${messageId}): ${d?.description ?? "HTTP " + res.status}`);
+        }
+    } catch (e) {
+        log.warn("telegram-polling", `unpinChatMessage error (chat ${chatId}, msg ${messageId}): ${e.message}`);
+    }
+}
+
+/**
+ * Remove the inline keyboard from a message (best-effort).
+ * @param {string} botToken
+ * @param {number} chatId
+ * @param {number} messageId
+ */
+async function _removeButtons(botToken, chatId, messageId) {
+    try {
+        await fetch(`https://api.telegram.org/bot${botToken}/editMessageReplyMarkup`, {
+            method:  "POST",
+            headers: { "Content-Type": "application/json" },
+            body:    JSON.stringify({ chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: [] } }),
+            signal:  AbortSignal.timeout(10_000),
+        });
+    } catch { /* best-effort */ }
 }
 
 /**
  * Run hourly: unpin and clear ack entries older than ACK_TTL_MS (7 days).
  */
+function _runExpiryCleanup() {
+    clearExpiredAcks((monitorId, info) => {
+        log.info(
+            "telegram-polling",
+            `Monitor #${monitorId} ack expired (>7 days) – unpinning and clearing`
+        );
+        if (info.chatId && info.messageId && info.botToken) {
+            _unpinMessage(info.botToken, info.chatId, info.messageId)
+                .then(() => _removeButtons(info.botToken, info.chatId, info.messageId));
+        }
+    });
+}
+
 function _startCleanupInterval() {
     if (_cleanupTimer) return;
-    _cleanupTimer = setInterval(() => {
-        clearExpiredAcks((monitorId, info) => {
-            log.info(
-                "telegram-polling",
-                `Monitor #${monitorId} ack expired (>7 days) – unpinning and clearing`
-            );
-            if (info.chatId && info.messageId && info.botToken) {
-                _unpinMessage(info.botToken, info.chatId, info.messageId).catch(() => {});
-            }
-        });
-    }, 60 * 60 * 1000); // every 1 hour
+    _cleanupTimer = setInterval(_runExpiryCleanup, 60 * 60 * 1000); // every 1 hour
+    // ack ที่โหลดจากไฟล์ตอนสตาร์ทอาจหมดอายุไปแล้วระหว่างที่โปรแกรมปิดอยู่ -> เคลียร์ทันทีหลังเริ่ม
+    setTimeout(_runExpiryCleanup, 10_000).unref?.();
 }
 
 /**
