@@ -15,6 +15,8 @@ const { R }   = require("redbean-node");
 const { log } = require("../src/util");
 const {
     setMonitorAcknowledged,
+    clearMonitorAcknowledged,
+    getAckInfo,
     ACK_TTL_MS,
     setOnClearCallback,
     clearExpiredAcks,
@@ -194,6 +196,9 @@ async function _pollingLoop(token) {
  */
 async function _handleCallbackQuery(callbackQuery, botToken, baseUrl) {
     const data = callbackQuery.data ?? "";
+    if (data.startsWith("unack:")) {
+        return _handleUndoAck(callbackQuery, baseUrl);
+    }
     if (!data.startsWith("ack:")) {
         return;
     }
@@ -212,7 +217,12 @@ async function _handleCallbackQuery(callbackQuery, botToken, baseUrl) {
     const messageId = callbackQuery.message?.message_id ?? null;
 
     const { created, current, replaced } = setMonitorAcknowledged(
-        monitorId, { ackedBy: fromUser, chatId, messageId, botToken }
+        monitorId, {
+            ackedBy: fromUser, chatId, messageId, botToken,
+            // เก็บข้อความ/ปุ่มเดิมไว้ เผื่อกดผิดแล้วยกเลิก (ใช้เฉพาะ ack ใหม่)
+            originalText: callbackQuery.message?.text ?? callbackQuery.message?.caption ?? "",
+            replyMarkup:  callbackQuery.message?.reply_markup ?? null,
+        }
     );
 
     // ack เก่าที่หมดอายุแต่ยังไม่ถูก cleanup ถูกเขียนทับ -> ปล่อยหมุดเก่า กันค้าง
@@ -267,7 +277,10 @@ async function _handleCallbackQuery(callbackQuery, botToken, baseUrl) {
                 message_id:   messageId,
                 text:         `${originalText}\n\n${suffix}`,
                 parse_mode:   "HTML",
-                reply_markup: { inline_keyboard: [] },
+                // ack ใหม่: เหลือปุ่ม "ยกเลิกรับทราบ" ไว้กันกดผิด / กดซ้ำ: เอาปุ่มออกทั้งหมด
+                reply_markup: created
+                    ? { inline_keyboard: [[ { text: "↩️ ยกเลิกรับทราบ", callback_data: `unack:${monitorId}` } ]] }
+                    : { inline_keyboard: [] },
             }),
             signal: AbortSignal.timeout(10_000),
         }).catch(() => {}),
@@ -288,6 +301,64 @@ async function _handleCallbackQuery(callbackQuery, botToken, baseUrl) {
     }
 
     await Promise.allSettled(tasks);
+}
+
+/**
+ * ยกเลิกการรับทราบ (กดผิด): ล้าง ack, unpin ข้อความ, คืนข้อความและปุ่มเดิม
+ * @param {object} callbackQuery
+ * @param {string} baseUrl
+ */
+async function _handleUndoAck(callbackQuery, baseUrl) {
+    const monitorId = Number(String(callbackQuery.data).slice(6));
+    if (isNaN(monitorId) || monitorId <= 0) {
+        return;
+    }
+
+    const from     = callbackQuery.from;
+    const fromUser = from
+        ? ([ from.first_name, from.last_name ].filter(Boolean).join(" ") || from.username || String(from.id))
+        : "Unknown";
+    const chatId    = callbackQuery.message?.chat?.id   ?? null;
+    const messageId = callbackQuery.message?.message_id ?? null;
+
+    const answer = (text) => fetch(`${baseUrl}/answerCallbackQuery`, {
+        method:  "POST",
+        headers: { "Content-Type": "application/json" },
+        body:    JSON.stringify({ callback_query_id: callbackQuery.id, text: text.slice(0, 190), show_alert: false }),
+        signal:  AbortSignal.timeout(5_000),
+    }).catch(() => {});
+
+    const edit = (text, replyMarkup) => (chatId && messageId)
+        ? fetch(`${baseUrl}/editMessageText`, {
+            method:  "POST",
+            headers: { "Content-Type": "application/json" },
+            body:    JSON.stringify({
+                chat_id: chatId, message_id: messageId, text,
+                parse_mode: "HTML", reply_markup: replyMarkup,
+            }),
+            signal:  AbortSignal.timeout(10_000),
+        }).catch(() => {})
+        : Promise.resolve();
+
+    const info = getAckInfo(monitorId);
+    const shownText = String(callbackQuery.message?.text ?? "");
+
+    // ไม่มี ack ค้างอยู่ (หมดอายุ / monitor กลับมา UP แล้ว): แค่เอาปุ่มเก่าออก
+    if (!info) {
+        answer(`ℹ️ Monitor #${monitorId} ไม่มีการรับทราบค้างอยู่แล้ว`);
+        await edit(_escapeHtml(shownText), { inline_keyboard: [] });
+        return;
+    }
+
+    clearMonitorAcknowledged(monitorId); // unpin หมุดผ่าน on-clear callback
+    log.info("telegram-polling", `Monitor #${monitorId} acknowledgement cancelled by "${fromUser}"`);
+    answer(`↩️ ยกเลิกการรับทราบ Monitor #${monitorId} แล้ว`);
+
+    // คืนข้อความเดิม (ตัดส่วนต่อท้าย "✅ ..." ถ้าไม่มีข้อความเดิมเก็บไว้) และปุ่มเดิม
+    const base = info.originalText || shownText.split("\n\n✅")[0];
+    const markup = info.replyMarkup
+        ?? { inline_keyboard: [[ { text: "✅ รับทราบ", callback_data: `ack:${monitorId}` } ]] };
+    await edit(_escapeHtml(base), markup);
 }
 
 /**

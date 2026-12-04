@@ -5,10 +5,10 @@
  * Both telegram-polling.js (writer) and monitor.js (reader/clearer) import this module.
  *
  * Key   : monitorId  (Number)
- * Value : { ackedBy, ackedAt, chatId, messageId, botToken }
+ * Value : { ackedBy, ackedAt, chatId, messageId, botToken, originalText, replyMarkup }
  */
 
-/** @type {Map<number, {ackedBy: string, ackedAt: string, chatId: number|null, messageId: number|null, botToken: string}>} */
+/** @type {Map<number, {ackedBy: string, ackedAt: string, chatId: number|null, messageId: number|null, botToken: string, originalText: string, replyMarkup: object|null}>} */
 const acknowledgedMonitors = new Map();
 
 /**
@@ -50,6 +50,8 @@ function setMonitorAcknowledged(monitorId, info) {
         chatId:    info.chatId    ?? null,
         messageId: info.messageId ?? null,
         botToken:  info.botToken  ?? "",
+        originalText: info.originalText ?? "",   // ข้อความเดิมก่อนกดรับทราบ (ใช้ตอนยกเลิก)
+        replyMarkup:  info.replyMarkup  ?? null, // ปุ่มเดิมของข้อความ (ใช้ตอนยกเลิก)
     };
     acknowledgedMonitors.set(id, current);
     return { created: true, current, replaced: prev };
