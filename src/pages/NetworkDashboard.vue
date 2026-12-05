@@ -11,7 +11,11 @@
                     {{ L("Showing", "แสดง") }} {{ visibleRows.length }} / {{ rows.length }}
                     {{ L("devices", "อุปกรณ์") }}
                 </span>
-                <button type="button" class="btn btn-primary ms-3" @click="openBulk(null)">
+                <router-link to="/add" class="btn btn-primary ms-3">
+                    <font-awesome-icon icon="plus" />
+                    {{ $t("Add New Monitor") }}
+                </router-link>
+                <button type="button" class="btn btn-primary ms-2" @click="openBulk(null)">
                     {{ L("Bulk settings", "ตั้งค่าแบบกลุ่ม") }}
                 </button>
             </div>
@@ -52,7 +56,8 @@
         </div>
 
         <!-- KPI cards (same figures as the original Quick Stats, scoped to the current group / tag filter) -->
-        <div class="shadow-box big-padding mb-3">
+        <div class="shadow-box big-padding mb-3 has-info">
+            <InfoTip class="nd-info-corner" :title="info.status.title" :text="info.status.text" :label="L('Explanation', 'คำอธิบาย')" />
             <div class="row g-2 text-center">
                 <div v-for="k in kpis" :key="k.key" class="col-6 col-md-4 col-xl-2">
                     <div
@@ -75,6 +80,7 @@
                 <div class="row g-2 text-center">
                     <div v-for="c in insightCards" :key="c.key" class="col-6 col-xl-3">
                         <div class="insight">
+                            <InfoTip class="nd-info-corner nd-info-sm" :title="c.title" :text="c.help" :label="L('Explanation', 'คำอธิบาย')" />
                             <div class="insight-title">{{ c.title }}</div>
                             <div class="insight-value">{{ c.value }}<small v-if="c.unit" class="insight-unit">{{ c.unit }}</small></div>
                             <svg v-if="c.spark" viewBox="0 0 100 24" preserveAspectRatio="none" class="spark" aria-hidden="true">
@@ -91,7 +97,8 @@
         <div class="row g-3 mb-3">
             <!-- Donut -->
             <div class="col-12 col-lg-4 col-xxl-3">
-                <div class="shadow-box big-padding h-100">
+                <div class="shadow-box big-padding h-100 has-info">
+                    <InfoTip class="nd-info-corner" :title="info.donut.title" :text="info.donut.text" :label="L('Explanation', 'คำอธิบาย')" />
                     <h5 class="panel-title">{{ L("Status overview", "ภาพรวมสถานะ") }}</h5>
                     <div class="d-flex align-items-center gap-3 flex-wrap justify-content-center">
                         <div class="donut-wrap">
@@ -135,7 +142,8 @@
 
             <!-- Trend -->
             <div class="col-12 col-lg-8 col-xxl-5">
-                <div class="shadow-box big-padding h-100">
+                <div class="shadow-box big-padding h-100 has-info">
+                    <InfoTip class="nd-info-corner" :title="info.trend.title" :text="info.trend.text" :label="L('Explanation', 'คำอธิบาย')" />
                     <h5 class="panel-title">
                         {{ L("Status trend", "แนวโน้มสถานะ") }}
                         <small class="text-secondary">({{ L("last 2 hours", "2 ชั่วโมงล่าสุด") }})</small>
@@ -168,8 +176,9 @@
 
             <!-- By site (tag) / group -->
             <div class="col-12 col-xxl-4">
-                <div class="shadow-box big-padding h-100">
-                    <div class="d-flex align-items-center justify-content-between mb-3 gap-2">
+                <div class="shadow-box big-padding h-100 has-info">
+                    <InfoTip class="nd-info-corner" :title="info.breakdown.title" :text="info.breakdown.text" :label="L('Explanation', 'คำอธิบาย')" />
+                    <div class="d-flex align-items-center justify-content-between mb-3 gap-2 info-gap">
                         <h5 class="panel-title mb-0">
                             {{ bdMode === "group" ? L("By group", "ภาพรวมตามกลุ่ม") : L("By site / tag", "ภาพรวมตามไซต์ / แท็ก") }}
                         </h5>
@@ -212,49 +221,74 @@
         </div>
 
         <!-- Active alerts (always visible) -->
-        <div class="shadow-box big-padding mb-3">
-            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+        <div class="shadow-box big-padding mb-3 has-info">
+            <InfoTip class="nd-info-corner" :title="info.alerts.title" :text="info.alerts.text" :label="L('Explanation', 'คำอธิบาย')" />
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2 info-gap">
                 <h5 class="panel-title mb-0">
                     {{ L("Active alerts", "การแจ้งเตือนที่กำลังเกิดขึ้น") }}
                     <span class="badge rounded-pill ms-1" :class="alerts.length ? 'bg-danger' : 'bg-secondary'">{{ alerts.length }}</span>
-                    <small v-if="acksAvailable && alerts.length" class="text-secondary fw-normal ms-2">
-                        {{ unackedCount }} {{ L("unacknowledged", "ยังไม่รับทราบ") }}
+                    <small v-if="acksAvailable && (alerts.length || ackedRows.length)" class="text-secondary fw-normal ms-2">
+                        {{ unackedCount }} {{ L("unacknowledged", "ยังไม่รับทราบ") }} · {{ ackedRows.length }} {{ L("acknowledged", "รับทราบแล้ว") }}
                     </small>
                 </h5>
-                <div v-if="alerts.length && !alertsCollapsed" class="d-flex gap-2">
-                    <button v-if="acksAvailable" type="button" class="btn btn-sm btn-outline-secondary" :class="{ active: unackedOnly }" @click="unackedOnly = !unackedOnly">
-                        {{ L("Unacknowledged only", "เฉพาะที่ยังไม่รับทราบ") }}
-                    </button>
-                    <button v-if="alertsView.length > alertLimit" type="button" class="btn btn-sm btn-outline-secondary" @click="alertsExpanded = !alertsExpanded">
-                        {{ alertsExpanded ? L("Show top only", "แสดงเฉพาะอันดับต้น") : L("Show all", "แสดงทั้งหมด") + " (" + alertsView.length + ")" }}
-                    </button>
-                    <button type="button" class="btn btn-sm btn-outline-secondary" :class="{ active: f.status === 'down' }" @click="toggleStatus('down')">
-                        {{ L("Filter list below", "กรองรายการด้านล่าง") }}
-                    </button>
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <div v-if="acksAvailable" class="btn-group btn-group-sm" role="group" :aria-label="L('Alert view', 'มุมมองการแจ้งเตือน')">
+                        <button type="button" class="btn btn-normal" :class="{ active: alertFilter === 'all' }" @click="alertFilter = 'all'">
+                            {{ L("All", "ทั้งหมด") }} ({{ alerts.length }})
+                        </button>
+                        <button type="button" class="btn btn-normal" :class="{ active: alertFilter === 'unacked' }" @click="alertFilter = 'unacked'">
+                            {{ L("Unacknowledged", "ยังไม่รับทราบ") }} ({{ unackedCount }})
+                        </button>
+                        <button type="button" class="btn btn-normal" :class="{ active: alertFilter === 'acked' }" @click="alertFilter = 'acked'">
+                            🔕 {{ L("Acknowledged", "รับทราบแล้ว") }} ({{ ackedRows.length }})
+                        </button>
+                    </div>
+                    <template v-if="alertFilter === 'acked' ? ackedRows.length > 0 : alerts.length > 0 && !alertsCollapsed">
+                        <button v-if="alertsView.length > alertLimit" type="button" class="btn btn-sm btn-outline-secondary" @click="alertsExpanded = !alertsExpanded">
+                            {{ alertsExpanded ? L("Show top only", "แสดงเฉพาะอันดับต้น") : L("Show all", "แสดงทั้งหมด") + " (" + alertsView.length + ")" }}
+                        </button>
+                        <button v-if="alertFilter !== 'acked'" type="button" class="btn btn-sm btn-outline-secondary" :class="{ active: f.status === 'down' }" @click="toggleStatus('down')">
+                            {{ L("Filter list below", "กรองรายการด้านล่าง") }}
+                        </button>
+                    </template>
                 </div>
             </div>
-            <div v-if="alerts.length === 0" class="text-secondary d-flex align-items-center gap-2">
+            <div v-if="alertFilter !== 'acked' && alerts.length === 0" class="text-secondary d-flex align-items-center gap-2">
                 <span class="led led-primary"></span>{{ L("No active alerts", "ไม่มีการแจ้งเตือน") }}
             </div>
-            <div v-else-if="alertsCollapsed" class="text-secondary d-flex flex-wrap align-items-center gap-2">
+            <div v-else-if="alertFilter !== 'acked' && alertsCollapsed" class="text-secondary d-flex flex-wrap align-items-center gap-2">
                 <span>{{ L("Individual alerts are hidden because of the wide-scale outage.", "ซ่อนรายตัวเพราะล่มพร้อมกันเป็นวงกว้าง") }}</span>
                 <button type="button" class="btn btn-sm btn-outline-secondary" @click="outageExpanded = true">{{ L("Show individual alerts", "แสดงรายตัว") }}</button>
             </div>
-            <div v-else class="alert-grid">
-                <div v-if="shownAlerts.length === 0" class="text-secondary">{{ L("All alerts are acknowledged", "ทุกการแจ้งเตือนรับทราบแล้ว") }}</div>
-                <div v-for="r in shownAlerts" :key="r.id" class="alert-row" role="button" tabindex="0" @click="openSwitch(r.id)" @keydown.enter="openSwitch(r.id)">
+            <div v-else class="alert-grid" :class="{ wide: alertFilter === 'acked' }">
+                <div v-if="shownAlerts.length === 0" class="text-secondary">
+                    {{ alertFilter === "acked" ? L("No acknowledged devices", "ยังไม่มีอุปกรณ์ที่รับทราบ") : L("All alerts are acknowledged", "ทุกการแจ้งเตือนรับทราบแล้ว") }}
+                </div>
+                <div
+                    v-for="r in shownAlerts"
+                    :key="r.id"
+                    class="alert-row"
+                    role="button"
+                    tabindex="0"
+                    :title="alertFilter === 'acked' ? ackTitle(r.id) : ''"
+                    @click="openSwitch(r.id)"
+                    @keydown.enter="openSwitch(r.id)"
+                >
                     <span class="led" :class="'led-' + r.color"></span>
                     <span class="alert-name" :title="r.name">{{ r.displayName }}</span>
                     <span class="mono">{{ r.host }}</span>
                     <span v-if="flapOf(r.id)" class="badge bg-warning text-dark flap" :title="flapTitle(r.id)">⚡{{ flapOf(r.id) }}</span>
-                    <span v-if="ackOf(r.id)" class="badge ack-chip" :title="ackTitle(r.id)">🔕 {{ ackOf(r.id).ackedBy }}</span>
-                    <span class="text-secondary ms-auto text-nowrap">{{ r.statusKey === "down" ? r.downFor : r.statusText }}</span>
+                    <span v-if="alertFilter !== 'acked' && ackOf(r.id)" class="badge ack-chip" :title="ackTitle(r.id)">🔕 {{ ackOf(r.id).ackedBy }}</span>
+                    <span class="text-secondary ms-auto text-nowrap">
+                        {{ alertFilter === "acked" ? ackSummary(r.id) : r.statusKey === "down" ? r.downFor : r.statusText }}
+                    </span>
                 </div>
             </div>
         </div>
 
         <!-- Filters -->
-        <div class="shadow-box big-padding mb-3">
+        <div class="shadow-box big-padding mb-3 has-info">
+            <InfoTip class="nd-info-corner" :title="info.filters.title" :text="info.filters.text" :label="L('Explanation', 'คำอธิบาย')" />
             <div class="row g-2 align-items-end">
                 <div class="col-12 col-md-6 col-xl-3">
                     <label class="form-label small mb-1">{{ L("Group", "กลุ่ม") }}</label>
@@ -437,6 +471,7 @@ import Tag from "../components/Tag.vue";
 import HeartbeatBar from "../components/HeartbeatBar.vue";
 import Uptime from "../components/Uptime.vue";
 import NetworkBulkEdit from "../components/NetworkBulkEdit.vue";
+import { h } from "vue";
 import { UP, DOWN, PENDING, MAINTENANCE } from "../util.ts";
 
 const TREND_BUCKETS = 40;
@@ -597,8 +632,80 @@ function halfDelta(series) {
     return a == null || b == null ? null : b - a;
 }
 
+/**
+ * Small "i" explanation bubble: opens on hover / focus / click (click pins it; click outside or Esc closes).
+ * Rendered with h() so no template compiler is needed; its CSS is the non-scoped <style> block at the bottom.
+ */
+const InfoTip = {
+    props: {
+        title: { type: String, default: "" },
+        text: { type: String, default: "" },
+        label: { type: String, default: "Info" },
+    },
+    data() {
+        return { pinned: false, hover: false };
+    },
+    computed: {
+        open() {
+            return this.pinned || this.hover;
+        },
+    },
+    watch: {
+        pinned(v) {
+            if (v) {
+                document.addEventListener("click", this.onDocClick, true);
+                document.addEventListener("keydown", this.onKey);
+            } else {
+                this.unbind();
+            }
+        },
+    },
+    beforeUnmount() {
+        this.unbind();
+    },
+    methods: {
+        unbind() {
+            document.removeEventListener("click", this.onDocClick, true);
+            document.removeEventListener("keydown", this.onKey);
+        },
+        onDocClick(e) {
+            if (this.$el && !this.$el.contains(e.target)) {
+                this.pinned = false;
+            }
+        },
+        onKey(e) {
+            if (e.key === "Escape") {
+                this.pinned = false;
+                this.hover = false;
+            }
+        },
+    },
+    render() {
+        return h("span", { class: "nd-info", onMouseenter: () => (this.hover = true), onMouseleave: () => (this.hover = false) }, [
+            h("button", {
+                type: "button",
+                class: "nd-info-btn",
+                "aria-label": this.label,
+                "aria-expanded": String(this.open),
+                onFocus: () => (this.hover = true),
+                onBlur: () => (this.hover = false),
+                onClick: (e) => {
+                    e.stopPropagation();
+                    this.pinned = !this.pinned;
+                },
+            }, "i"),
+            this.open
+                ? h("div", { class: "nd-info-pop", role: "tooltip" }, [
+                    this.title ? h("strong", { class: "d-block mb-1" }, this.title) : null,
+                    h("div", { style: "white-space: pre-line" }, this.text),
+                ])
+                : null,
+        ]);
+    },
+};
+
 export default {
-    components: { Tag, HeartbeatBar, Uptime, NetworkBulkEdit },
+    components: { Tag, HeartbeatBar, Uptime, NetworkBulkEdit, InfoTip },
 
     data() {
         return {
@@ -618,7 +725,7 @@ export default {
             acks: {},
             acksAvailable: false,
             ackHandler: null,
-            unackedOnly: false,
+            alertFilter: "all",
             bulkBusy: false,
             bulkProgress: "",
             insight: { flap: {}, events: 0, mttrMs: null, resolvedN: 0 },
@@ -898,8 +1005,67 @@ export default {
             return list.sort((a, b) => (a.statusKey === b.statusKey ? 0 : a.statusKey === "down" ? -1 : 1) || (this.ackOf(a.id) ? 1 : 0) - (this.ackOf(b.id) ? 1 : 0) || b.downMins - a.downMins || natural(a.name, b.name));
         },
 
+        /** Devices (in the current filter scope) with a Telegram acknowledgement, newest first */
+        ackedRows() {
+            return this.rows
+                .filter((r) => this.ackOf(r.id))
+                .sort((a, b) => Date.parse(this.ackOf(b.id).ackedAt) - Date.parse(this.ackOf(a.id).ackedAt));
+        },
+
         alertsView() {
-            return this.unackedOnly ? this.alerts.filter((r) => !this.ackOf(r.id)) : this.alerts;
+            if (this.alertFilter === "acked") {
+                return this.ackedRows;
+            }
+            return this.alertFilter === "unacked" ? this.alerts.filter((r) => !this.ackOf(r.id)) : this.alerts;
+        },
+
+        /** Texts of the "i" bubbles */
+        info() {
+            const L = (en, th) => this.L(en, th);
+            return {
+                status: {
+                    title: L("Device status", "สถานะอุปกรณ์"),
+                    text: L(
+                        "Number of devices per status for the current group / tag / search filter (group monitors are not counted).\nClick a number to filter the list below; click again to clear.",
+                        "จำนวนอุปกรณ์ในแต่ละสถานะ ตามตัวกรองกลุ่ม/แท็ก/คำค้นที่เลือก (ไม่นับมอนิเตอร์ประเภท group)\nคลิกที่ตัวเลขเพื่อกรองรายการด้านล่าง คลิกซ้ำเพื่อล้าง"
+                    ),
+                },
+                donut: {
+                    title: L("Status overview", "ภาพรวมสถานะ"),
+                    text: L(
+                        "Share of devices per status. The centre shows the percentage that is online.\nClick an entry on the right to filter.",
+                        "สัดส่วนอุปกรณ์ตามสถานะ ตัวเลขกลางวงคือเปอร์เซ็นต์ที่ออนไลน์\nคลิกรายการด้านขวาเพื่อกรอง"
+                    ),
+                },
+                trend: {
+                    title: L("Status trend", "แนวโน้มสถานะ"),
+                    text: L(
+                        "Devices per status over the last 2 hours (40 bars, 3 minutes each).\nBuilt from the heartbeats already loaded in the browser (no extra database query). Hover a bar for the numbers.",
+                        "จำนวนอุปกรณ์ในแต่ละสถานะย้อนหลัง 2 ชม. (40 แท่ง แท่งละ 3 นาที)\nคำนวณจากประวัติ heartbeat ที่เบราว์เซอร์โหลดไว้ ไม่ได้ query ฐานข้อมูลเพิ่ม เลื่อนเมาส์บนแท่งเพื่อดูตัวเลข"
+                    ),
+                },
+                breakdown: {
+                    title: L("By site / tag / group", "ภาพรวมตามไซต์ / แท็ก / กลุ่ม"),
+                    text: L(
+                        "Per tag (used as site) or per group. The number is down / total.\nA device with several tags is counted under each tag. Click a row to filter the list.",
+                        "แยกตามแท็ก (ใช้เป็นไซต์) หรือกลุ่ม ตัวเลขคือ ล่ม/ทั้งหมด\nอุปกรณ์ที่มีหลายแท็กถูกนับทุกแท็ก คลิกแถวเพื่อกรองรายการ"
+                    ),
+                },
+                alerts: {
+                    title: L("Active alerts", "การแจ้งเตือนที่กำลังเกิดขึ้น"),
+                    text: L(
+                        "Devices that are down or pending, unacknowledged first, then the longest outage.\nAcknowledged = the Acknowledge button was pressed in Telegram (valid 7 days, or until the device is UP again). Cancel it in Telegram; the status here follows automatically.\nDuring a wide-scale outage the individual rows are hidden until you show them.",
+                        "อุปกรณ์ที่ล่มหรือรอดำเนินการ เรียงที่ยังไม่รับทราบก่อน แล้วล่มนานสุด\nรับทราบ = กดปุ่มรับทราบใน Telegram (มีอายุ 7 วัน หรือจนอุปกรณ์กลับมา UP) ยกเลิกได้ใน Telegram และสถานะที่นี่จะเปลี่ยนตามอัตโนมัติ\nถ้าล่มพร้อมกันเป็นวงกว้าง รายตัวจะถูกซ่อนจนกดแสดง"
+                    ),
+                },
+                filters: {
+                    title: L("Filters and view", "ตัวกรองและมุมมอง"),
+                    text: L(
+                        "Filter the device list below by group, tag, search (name or IP), status and sort order.\nThe filters live in the URL so the link can be shared; the density is remembered in this browser.",
+                        "กรองรายการอุปกรณ์ด้านล่างตามกลุ่ม แท็ก คำค้น (ชื่อหรือ IP) สถานะ และการเรียง\nค่าตัวกรองอยู่ใน URL จึงแชร์ลิงก์ได้ ส่วนความหนาแน่นจะถูกจำไว้ในเบราว์เซอร์"
+                    ),
+                },
+            };
         },
 
         shownAlerts() {
@@ -1052,6 +1218,10 @@ export default {
             return [
                 {
                     key: "avail",
+                    help: this.L(
+                        "Online devices ÷ devices that are not paused.\nSparkline = last 2 hours. The line below compares the last hour with the previous hour (pp = percentage points).",
+                        "อุปกรณ์ที่ออนไลน์ ÷ อุปกรณ์ที่ไม่ได้หยุดชั่วคราว\nกราฟเล็ก = 2 ชม.ที่ผ่านมา บรรทัดล่างเทียบชั่วโมงล่าสุดกับชั่วโมงก่อนหน้า (pp = percentage points)"
+                    ),
                     title: this.L("Availability", "ความพร้อมใช้งาน"),
                     value: this.availabilityText,
                     unit: "",
@@ -1061,6 +1231,10 @@ export default {
                 },
                 {
                     key: "latency",
+                    help: this.L(
+                        "Average ping of the devices that are online right now.\nThe arrow compares the last hour with the previous hour; red = slower.",
+                        "ค่าเฉลี่ย ping ของอุปกรณ์ที่ออนไลน์อยู่ตอนนี้\nลูกศรเทียบชั่วโมงล่าสุดกับชั่วโมงก่อนหน้า สีแดง = ช้าลง"
+                    ),
                     title: this.L("Avg latency", "หน่วงเวลาเฉลี่ย"),
                     value: ap == null ? "—" : ap < 10 ? ap.toFixed(1) : String(Math.round(ap)),
                     unit: ap == null ? "" : "ms",
@@ -1070,6 +1244,10 @@ export default {
                 },
                 {
                     key: "mttr",
+                    help: this.L(
+                        "Mean Time To Recover: average time from going down to coming back.\nBuilt from the heartbeats loaded in the browser (about 100 per device) and only counts incidents whose start was seen, so it is not a real SLA figure.",
+                        "Mean Time To Recover: เวลาเฉลี่ยตั้งแต่ล่มจนกลับมา\nคำนวณจากประวัติ heartbeat ที่โหลดในเบราว์เซอร์ (ราว 100 ครั้งต่ออุปกรณ์) นับเฉพาะเหตุการณ์ที่เห็นจุดเริ่มต้น จึงไม่ใช่ค่า SLA จริง"
+                    ),
                     title: "MTTR",
                     value: ins.mttrMs == null ? "—" : this.fmtMins(Math.floor(ins.mttrMs / 60000)),
                     unit: "",
@@ -1081,6 +1259,10 @@ export default {
                 },
                 {
                     key: "events",
+                    help: this.L(
+                        "Number of UP / DOWN status changes in the last hour.\nUnstable device = 4 or more changes per hour (see the ⚡ badge).",
+                        "จำนวนครั้งที่สถานะเปลี่ยนระหว่าง UP กับ DOWN ใน 1 ชม.ที่ผ่านมา\nอุปกรณ์ไม่เสถียร = เปลี่ยนตั้งแต่ 4 ครั้งต่อชั่วโมง (ดู badge ⚡)"
+                    ),
                     title: this.L("Events (1 h)", "เหตุการณ์ (1 ชม.)"),
                     value: String(ins.events),
                     unit: "",
@@ -1181,6 +1363,8 @@ export default {
             // socket not ready: the fetch below / the reconnect watcher will sync later
         }
         this.fetchAcks();
+        // safety net: if a server push is ever missed, the list heals within a minute
+        this.timers.push(setInterval(() => this.fetchAcks(), 60000));
     },
 
     beforeUnmount() {
@@ -1547,6 +1731,24 @@ export default {
                 ? this.L(`expires in ${this.fmtMins(Math.floor(left / 60000))}`, `หมดอายุใน ${this.fmtMins(Math.floor(left / 60000))}`)
                 : this.L("expired (cleanup pending)", "หมดอายุแล้ว (รอระบบเคลียร์)");
             return this.L(`Acknowledged via Telegram by ${a.ackedBy} at ${when} · ${tail}`, `รับทราบผ่าน Telegram โดย ${a.ackedBy} เมื่อ ${when} · ${tail}`);
+        },
+
+        /**
+         * One-line acknowledge summary for the "acknowledged" list: who, when, time left.
+         * @param {number} id monitor id
+         * @returns {string} text
+         */
+        ackSummary(id) {
+            const a = this.ackOf(id);
+            if (!a) {
+                return "";
+            }
+            const when = new Date(a.ackedAt).toLocaleString([], { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+            const left = Date.parse(a.expiresAt) - Date.now();
+            const tail = left > 0
+                ? this.L(`${this.fmtMins(Math.floor(left / 60000))} left`, `เหลือ ${this.fmtMins(Math.floor(left / 60000))}`)
+                : this.L("expired", "หมดอายุ");
+            return `🔕 ${a.ackedBy} · ${when} · ${tail}`;
         },
 
         flapOf(id) {
@@ -2130,6 +2332,16 @@ export default {
 .flap {
     font-size: 11px;
 }
+.has-info,
+.insight {
+    position: relative;
+}
+.info-gap {
+    padding-right: 30px;
+}
+.alert-grid.wide {
+    grid-template-columns: repeat(auto-fill, minmax(460px, 1fr));
+}
 .ack-chip {
     max-width: 40%;
     overflow: hidden;
@@ -2191,5 +2403,66 @@ tr.clickable {
 }
 .bar-col {
     min-width: 220px;
+}
+</style>
+
+<!-- Not scoped: InfoTip is rendered by an h() function component, so scoped attributes would not reach its inner nodes -->
+<style>
+.nd-info-corner {
+    position: absolute;
+    top: 8px;
+    right: 10px;
+    z-index: 5;
+}
+.nd-info-corner.nd-info-sm {
+    top: 4px;
+    right: 6px;
+}
+.nd-info {
+    display: inline-block;
+    text-align: left;
+}
+.nd-info-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 1px solid rgba(128, 128, 128, 0.6);
+    border-radius: 50%;
+    background: transparent;
+    color: inherit;
+    font: italic 700 12px/1 Georgia, "Times New Roman", serif;
+    opacity: 0.65;
+    cursor: pointer;
+}
+.nd-info-btn:hover,
+.nd-info-btn:focus-visible {
+    opacity: 1;
+    background: rgba(128, 128, 128, 0.2);
+}
+.nd-info-pop {
+    position: absolute;
+    top: 26px;
+    right: 0;
+    z-index: 1000;
+    width: 300px;
+    max-width: 80vw;
+    padding: 10px 12px;
+    border: 1px solid rgba(128, 128, 128, 0.4);
+    border-radius: 8px;
+    background: #fff;
+    color: #212529;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+    font-size: 13px;
+    font-style: normal;
+    font-weight: normal;
+    line-height: 1.45;
+    text-align: left;
+}
+.dark .nd-info-pop {
+    background: #1b2230;
+    color: #e5e7eb;
 }
 </style>
