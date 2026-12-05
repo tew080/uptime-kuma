@@ -3,10 +3,15 @@
         <!-- Title -->
         <div class="d-flex flex-wrap align-items-end justify-content-between mb-3 gap-2">
             <h1 class="mb-0">{{ L("Network Dashboard", "แดชบอร์ดเครือข่าย") }}</h1>
-            <div class="text-secondary small">
-                {{ L("Showing", "แสดง") }} {{ visibleRows.length }} / {{ rows.length }}
-                {{ L("devices", "อุปกรณ์") }}
-                <button type="button" class="btn btn-primary ms-3" @click="showBulk = true">
+            <div class="text-secondary small d-flex flex-wrap align-items-center gap-2">
+                <span class="live-pill" :class="'live-' + liveState.key" :title="liveState.title">
+                    <span class="led" :class="'led-' + liveState.led"></span>{{ liveState.label }}
+                </span>
+                <span class="ms-2">
+                    {{ L("Showing", "แสดง") }} {{ visibleRows.length }} / {{ rows.length }}
+                    {{ L("devices", "อุปกรณ์") }}
+                </span>
+                <button type="button" class="btn btn-primary ms-3" @click="openBulk(null)">
                     {{ L("Bulk settings", "ตั้งค่าแบบกลุ่ม") }}
                 </button>
             </div>
@@ -16,10 +21,35 @@
             v-if="showBulk"
             :group-options="groupOptions"
             :tag-options="tagOptions"
-            :initial-group="f.group"
-            :initial-tag="f.tag"
+            :initial-group="bulkIds ? '' : f.group"
+            :initial-tag="bulkIds ? '' : f.tag"
+            :ids="bulkIds"
             @close="showBulk = false"
         />
+
+        <!-- Connection / data freshness -->
+        <div v-if="liveState.key !== 'live'" class="alert alert-warning d-flex align-items-center gap-2 py-2" role="alert">
+            <span class="led" :class="'led-' + liveState.led"></span>
+            <div>{{ liveState.detail }}</div>
+        </div>
+
+        <!-- Correlated outage: many devices down at once usually means the monitoring side / uplink, not the devices -->
+        <div v-if="massOutage" class="alert alert-danger d-flex flex-wrap align-items-center gap-2 py-2" role="alert">
+            <div class="flex-grow-1">
+                <strong>{{ L("Possible monitoring-side or uplink failure", "อาจเป็นปัญหาฝั่ง monitoring หรือ uplink") }}</strong>
+                <div class="small">
+                    {{
+                        L(
+                            `${counts.down} of ${activeCount} devices (${downPct}%) are down at the same time in the current scope. Check the Kuma server network / gateway before investigating devices one by one.`,
+                            `อุปกรณ์ล่มพร้อมกัน ${counts.down} จาก ${activeCount} (${downPct}%) ในขอบเขตที่เลือก ควรตรวจเครือข่าย/gateway ของเซิร์ฟเวอร์ Kuma ก่อนไล่ตรวจรายตัว`
+                        )
+                    }}
+                </div>
+            </div>
+            <button type="button" class="btn btn-sm btn-outline-secondary" @click="outageExpanded = !outageExpanded">
+                {{ outageExpanded ? L("Hide individual alerts", "ซ่อนรายตัว") : L("Show individual alerts", "แสดงรายตัว") }}
+            </button>
+        </div>
 
         <!-- KPI cards (same figures as the original Quick Stats, scoped to the current group / tag filter) -->
         <div class="shadow-box big-padding mb-3">
@@ -36,6 +66,22 @@
                     >
                         <h3 class="kpi-title">{{ k.label }}</h3>
                         <span class="num" :class="k.count > 0 ? 'text-' + k.color : 'text-secondary'">{{ k.count }}</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Insight KPIs: availability / latency / MTTR / events -->
+            <div class="insight-wrap">
+                <div class="row g-2 text-center">
+                    <div v-for="c in insightCards" :key="c.key" class="col-6 col-xl-3">
+                        <div class="insight">
+                            <div class="insight-title">{{ c.title }}</div>
+                            <div class="insight-value">{{ c.value }}<small v-if="c.unit" class="insight-unit">{{ c.unit }}</small></div>
+                            <svg v-if="c.spark" viewBox="0 0 100 24" preserveAspectRatio="none" class="spark" aria-hidden="true">
+                                <path :d="c.spark" />
+                            </svg>
+                            <div class="insight-sub" :class="c.subClass">{{ c.sub }}</div>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -120,43 +166,89 @@
                 </div>
             </div>
 
-            <!-- By group / Down now -->
+            <!-- By site (tag) / group -->
             <div class="col-12 col-xxl-4">
                 <div class="shadow-box big-padding h-100">
-                    <template v-if="hasGroups">
-                        <h5 class="panel-title">{{ L("By group", "ภาพรวมตามกลุ่ม") }}</h5>
-                        <div class="group-list">
-                            <div
-                                v-for="g in byGroup"
-                                :key="g.id === '' ? 'none' : g.id"
-                                class="group-row"
-                                role="button"
-                                tabindex="0"
-                                @click="g.id !== '' && (f.group = g.id)"
-                                @keydown.enter="g.id !== '' && (f.group = g.id)"
-                            >
-                                <div class="group-name" :title="g.name">{{ g.name }}</div>
-                                <div class="group-bar">
-                                    <span
-                                        v-for="seg in g.segs"
-                                        :key="seg.key"
-                                        :style="{ width: seg.pct + '%', background: seg.color }"
-                                        :title="seg.label + ': ' + seg.count"
-                                    ></span>
-                                </div>
-                                <div class="group-total">{{ g.total }}</div>
+                    <div class="d-flex align-items-center justify-content-between mb-3 gap-2">
+                        <h5 class="panel-title mb-0">
+                            {{ bdMode === "group" ? L("By group", "ภาพรวมตามกลุ่ม") : L("By site / tag", "ภาพรวมตามไซต์ / แท็ก") }}
+                        </h5>
+                        <div v-if="hasGroups" class="btn-group btn-group-sm" role="group">
+                            <button type="button" class="btn btn-normal" :class="{ active: bdMode === 'tag' }" @click="breakdownMode = 'tag'">
+                                {{ L("Tag", "แท็ก") }}
+                            </button>
+                            <button type="button" class="btn btn-normal" :class="{ active: bdMode === 'group' }" @click="breakdownMode = 'group'">
+                                {{ L("Group", "กลุ่ม") }}
+                            </button>
+                        </div>
+                    </div>
+                    <div v-if="breakdownRows.length === 0" class="text-secondary">{{ L("No data", "ไม่มีข้อมูล") }}</div>
+                    <div class="group-list">
+                        <div
+                            v-for="g in breakdownRows"
+                            :key="g.key"
+                            class="group-row"
+                            role="button"
+                            tabindex="0"
+                            @click="pickBreakdown(g)"
+                            @keydown.enter="pickBreakdown(g)"
+                        >
+                            <div class="group-name" :title="g.name">{{ g.name }}</div>
+                            <div class="group-bar">
+                                <span
+                                    v-for="seg in g.segs"
+                                    :key="seg.key"
+                                    :style="{ width: seg.pct + '%', background: seg.color }"
+                                    :title="seg.label + ': ' + seg.count"
+                                ></span>
+                            </div>
+                            <div class="group-total" :title="g.down > 0 ? g.down + ' / ' + g.total : String(g.total)">
+                                <span v-if="g.down > 0" class="text-danger">{{ g.down }}/</span>{{ g.total }}
                             </div>
                         </div>
-                    </template>
-                    <template v-else>
-                        <h5 class="panel-title">{{ L("Down now", "กำลังล่มอยู่") }}</h5>
-                        <div v-if="downNow.length === 0" class="text-secondary">{{ L("No device is down", "ไม่มีอุปกรณ์ล่ม") }}</div>
-                        <div v-for="r in downNow" :key="r.id" class="down-row" role="button" tabindex="0" @click="openSwitch(r.id)" @keydown.enter="openSwitch(r.id)">
-                            <span class="led led-danger"></span>
-                            <span class="down-name">{{ r.name }}</span>
-                            <span class="text-secondary">{{ r.downFor }}</span>
-                        </div>
-                    </template>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Active alerts (always visible) -->
+        <div class="shadow-box big-padding mb-3">
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                <h5 class="panel-title mb-0">
+                    {{ L("Active alerts", "การแจ้งเตือนที่กำลังเกิดขึ้น") }}
+                    <span class="badge rounded-pill ms-1" :class="alerts.length ? 'bg-danger' : 'bg-secondary'">{{ alerts.length }}</span>
+                    <small v-if="acksAvailable && alerts.length" class="text-secondary fw-normal ms-2">
+                        {{ unackedCount }} {{ L("unacknowledged", "ยังไม่รับทราบ") }}
+                    </small>
+                </h5>
+                <div v-if="alerts.length && !alertsCollapsed" class="d-flex gap-2">
+                    <button v-if="acksAvailable" type="button" class="btn btn-sm btn-outline-secondary" :class="{ active: unackedOnly }" @click="unackedOnly = !unackedOnly">
+                        {{ L("Unacknowledged only", "เฉพาะที่ยังไม่รับทราบ") }}
+                    </button>
+                    <button v-if="alertsView.length > alertLimit" type="button" class="btn btn-sm btn-outline-secondary" @click="alertsExpanded = !alertsExpanded">
+                        {{ alertsExpanded ? L("Show top only", "แสดงเฉพาะอันดับต้น") : L("Show all", "แสดงทั้งหมด") + " (" + alertsView.length + ")" }}
+                    </button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" :class="{ active: f.status === 'down' }" @click="toggleStatus('down')">
+                        {{ L("Filter list below", "กรองรายการด้านล่าง") }}
+                    </button>
+                </div>
+            </div>
+            <div v-if="alerts.length === 0" class="text-secondary d-flex align-items-center gap-2">
+                <span class="led led-primary"></span>{{ L("No active alerts", "ไม่มีการแจ้งเตือน") }}
+            </div>
+            <div v-else-if="alertsCollapsed" class="text-secondary d-flex flex-wrap align-items-center gap-2">
+                <span>{{ L("Individual alerts are hidden because of the wide-scale outage.", "ซ่อนรายตัวเพราะล่มพร้อมกันเป็นวงกว้าง") }}</span>
+                <button type="button" class="btn btn-sm btn-outline-secondary" @click="outageExpanded = true">{{ L("Show individual alerts", "แสดงรายตัว") }}</button>
+            </div>
+            <div v-else class="alert-grid">
+                <div v-if="shownAlerts.length === 0" class="text-secondary">{{ L("All alerts are acknowledged", "ทุกการแจ้งเตือนรับทราบแล้ว") }}</div>
+                <div v-for="r in shownAlerts" :key="r.id" class="alert-row" role="button" tabindex="0" @click="openSwitch(r.id)" @keydown.enter="openSwitch(r.id)">
+                    <span class="led" :class="'led-' + r.color"></span>
+                    <span class="alert-name" :title="r.name">{{ r.displayName }}</span>
+                    <span class="mono">{{ r.host }}</span>
+                    <span v-if="flapOf(r.id)" class="badge bg-warning text-dark flap" :title="flapTitle(r.id)">⚡{{ flapOf(r.id) }}</span>
+                    <span v-if="ackOf(r.id)" class="badge ack-chip" :title="ackTitle(r.id)">🔕 {{ ackOf(r.id).ackedBy }}</span>
+                    <span class="text-secondary ms-auto text-nowrap">{{ r.statusKey === "down" ? r.downFor : r.statusText }}</span>
                 </div>
             </div>
         </div>
@@ -188,6 +280,9 @@
                         <option value="status">{{ L("Status", "สถานะ") }}</option>
                         <option value="name">{{ L("Name", "ชื่อ") }}</option>
                         <option value="ip">IP</option>
+                        <option value="group">{{ L("Group", "กลุ่ม") }}</option>
+                        <option value="uptime">Uptime 24h</option>
+                        <option value="latency">{{ L("Latency", "หน่วงเวลา") }}</option>
                     </select>
                 </div>
                 <div class="col-6 col-md-3 col-xl-2 d-flex gap-2">
@@ -201,9 +296,20 @@
                     </div>
                 </div>
             </div>
-            <div v-if="isFiltered" class="mt-2">
-                <button type="button" class="btn btn-sm btn-outline-secondary" @click="clearFilters">
+            <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+                <button v-if="isFiltered" type="button" class="btn btn-sm btn-outline-secondary" @click="clearFilters">
                     {{ L("Clear filters", "ล้างตัวกรอง") }}
+                </button>
+                <div class="btn-group btn-group-sm ms-auto" role="group" :aria-label="L('Density', 'ความหนาแน่น')">
+                    <button type="button" class="btn btn-normal" :class="{ active: f.density === 'comfortable' }" @click="f.density = 'comfortable'">
+                        {{ L("Comfortable", "ปกติ") }}
+                    </button>
+                    <button type="button" class="btn btn-normal" :class="{ active: f.density === 'compact' }" @click="f.density = 'compact'">
+                        {{ L("Compact", "กะทัดรัด") }}
+                    </button>
+                </div>
+                <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="visibleRows.length === 0" @click="exportCsv">
+                    {{ L("Export CSV", "ส่งออก CSV") }}
                 </button>
             </div>
         </div>
@@ -214,7 +320,7 @@
         </div>
 
         <!-- Tiles -->
-        <div v-else-if="f.view === 'tiles'" class="tile-grid">
+        <div v-else-if="f.view === 'tiles'" class="tile-grid" :class="{ compact: f.density === 'compact' }">
             <div
                 v-for="r in visibleRows"
                 :key="r.id"
@@ -228,7 +334,7 @@
                 <div class="tile-head">
                     <span class="led" :class="'led-' + r.color" :title="r.statusText"></span>
                     <div class="tile-title">
-                        <div class="tile-name" :title="r.name">{{ r.name }}</div>
+                        <div class="tile-name" :title="r.name">{{ r.displayName }}</div>
                         <div class="tile-ip">{{ r.host || "-" }}</div>
                     </div>
                     <Uptime :monitor="r.monitor" type="24" :pill="true" />
@@ -237,50 +343,92 @@
                     <span :class="'text-' + r.color">{{ r.statusText }}</span>
                     <span v-if="r.statusKey === 'down' && r.downFor" class="text-secondary">· {{ r.downFor }}</span>
                     <span v-else-if="r.ping != null" class="text-secondary">· {{ r.ping }} ms</span>
+                    <span v-if="flapOf(r.id)" class="badge bg-warning text-dark flap" :title="flapTitle(r.id)">⚡{{ flapOf(r.id) }}/h</span>
+                    <span v-if="ackOf(r.id)" class="badge ack-chip" :title="ackTitle(r.id)">🔕 {{ ackOf(r.id).ackedBy }}</span>
                     <span v-if="r.groupName" class="group-chip ms-auto" :title="r.groupName">{{ r.groupName }}</span>
                 </div>
                 <div class="tile-bar"><HeartbeatBar size="small" :monitor-id="r.id" /></div>
-                <div v-if="r.monitor.tags && r.monitor.tags.length" class="tile-tags">
-                    <Tag v-for="tag in r.monitor.tags" :key="tag.id ?? tag.name" :item="tag" size="sm" />
+                <div v-if="r.tags.length" class="tile-tags">
+                    <Tag v-for="tag in r.tags" :key="tag.id ?? tag.name" :item="tag" size="sm" />
                 </div>
             </div>
         </div>
 
         <!-- Table -->
-        <div v-else class="shadow-box table-shadow-box table-wrapper">
-            <table class="table table-borderless table-hover align-middle">
-                <thead>
-                    <tr>
-                        <th>{{ L("Status", "สถานะ") }}</th>
-                        <th>{{ L("Name", "ชื่อ") }}</th>
-                        <th>IP</th>
-                        <th>{{ L("Group", "กลุ่ม") }}</th>
-                        <th>{{ L("Tags", "แท็ก") }}</th>
-                        <th>{{ L("Uptime 24h", "Uptime 24 ชม.") }}</th>
-                        <th>{{ L("Latency", "หน่วงเวลา") }}</th>
-                        <th class="bar-col">{{ L("History", "ประวัติ") }}</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <tr v-for="r in visibleRows" :key="r.id" class="clickable" @click="openSwitch(r.id)">
-                        <td class="text-nowrap">
-                            <span class="led me-2" :class="'led-' + r.color"></span>
-                            <span :class="'text-' + r.color">{{ r.statusText }}</span>
-                            <span v-if="r.statusKey === 'down' && r.downFor" class="text-secondary"> · {{ r.downFor }}</span>
-                        </td>
-                        <td>{{ r.name }}</td>
-                        <td class="mono">{{ r.host || "-" }}</td>
-                        <td>{{ r.groupName || "—" }}</td>
-                        <td>
-                            <Tag v-for="tag in r.monitor.tags || []" :key="tag.id ?? tag.name" :item="tag" size="sm" />
-                        </td>
-                        <td><Uptime :monitor="r.monitor" type="24" :pill="true" /></td>
-                        <td>{{ r.ping != null ? r.ping + " ms" : "—" }}</td>
-                        <td class="bar-col"><HeartbeatBar size="small" :monitor-id="r.id" /></td>
-                    </tr>
-                </tbody>
-            </table>
-        </div>
+        <template v-else>
+            <div v-if="selectedRows.length" class="shadow-box big-padding mb-2 bulk-bar">
+                <span class="fw-semibold">{{ selectedRows.length }} {{ L("selected", "รายการที่เลือก") }}</span>
+                <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="bulkBusy || pausable.length === 0" @click="bulkPauseResume(true)">
+                    {{ L("Pause", "หยุดชั่วคราว") }} ({{ pausable.length }})
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="bulkBusy || resumable.length === 0" @click="bulkPauseResume(false)">
+                    {{ L("Resume", "เปิดใช้งานต่อ") }} ({{ resumable.length }})
+                </button>
+                <button type="button" class="btn btn-sm btn-primary" :disabled="bulkBusy" @click="openBulk(selectedRows.map((r) => r.id))">
+                    {{ L("Edit settings…", "ตั้งค่าที่เลือก…") }}
+                </button>
+                <span v-if="bulkBusy" class="text-secondary small">{{ bulkProgress }}</span>
+                <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" :disabled="bulkBusy" @click="selected = {}">
+                    {{ L("Clear selection", "ล้างการเลือก") }}
+                </button>
+            </div>
+            <div class="shadow-box table-shadow-box table-wrapper">
+                <table class="table table-borderless table-hover align-middle" :class="{ 'table-sm': f.density === 'compact' }">
+                    <thead>
+                        <tr>
+                            <th class="sel-col">
+                                <input
+                                    type="checkbox"
+                                    class="form-check-input"
+                                    :checked="allVisibleSelected"
+                                    :indeterminate.prop="someVisibleSelected && !allVisibleSelected"
+                                    :aria-label="L('Select all', 'เลือกทั้งหมด')"
+                                    @change="toggleAll($event.target.checked)"
+                                />
+                            </th>
+                            <th
+                                v-for="c in columns"
+                                :key="c.key"
+                                :class="[c.cls, { sortable: !!c.sort }]"
+                                :aria-sort="c.sort && f.sort === c.sort ? (f.dir === 'desc' ? 'descending' : 'ascending') : null"
+                                @click="c.sort && setSort(c.sort)"
+                            >
+                                {{ c.label }}<span v-if="c.sort && f.sort === c.sort" class="sort-arrow">{{ f.dir === "desc" ? "▼" : "▲" }}</span>
+                            </th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr v-for="r in visibleRows" :key="r.id" class="clickable" :class="{ selected: selected[r.id] }" @click="openSwitch(r.id)">
+                            <td class="sel-col" @click.stop>
+                                <input
+                                    type="checkbox"
+                                    class="form-check-input"
+                                    :checked="!!selected[r.id]"
+                                    :aria-label="r.name"
+                                    @change="toggleOne(r.id, $event.target.checked)"
+                                />
+                            </td>
+                            <td class="text-nowrap">
+                                <span class="led me-2" :class="'led-' + r.color"></span>
+                                <span :class="'text-' + r.color">{{ r.statusText }}</span>
+                                <span v-if="r.statusKey === 'down' && r.downFor" class="text-secondary"> · {{ r.downFor }}</span>
+                                <span v-if="flapOf(r.id)" class="badge bg-warning text-dark flap ms-1" :title="flapTitle(r.id)">⚡{{ flapOf(r.id) }}/h</span>
+                                <span v-if="ackOf(r.id)" class="badge ack-chip ms-1" :title="ackTitle(r.id)">🔕 {{ ackOf(r.id).ackedBy }}</span>
+                            </td>
+                            <td :title="r.name">{{ r.displayName }}</td>
+                            <td class="mono">{{ r.host || "-" }}</td>
+                            <td>{{ r.groupName || "—" }}</td>
+                            <td>
+                                <Tag v-for="tag in r.tags" :key="tag.id ?? tag.name" :item="tag" size="sm" />
+                            </td>
+                            <td><Uptime :monitor="r.monitor" type="24" :pill="true" /></td>
+                            <td>{{ r.ping != null ? r.ping + " ms" : "—" }}</td>
+                            <td class="bar-col"><HeartbeatBar size="small" :monitor-id="r.id" /></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </template>
     </div>
 </template>
 
@@ -305,6 +453,14 @@ const COLORS = {
 // bootstrap colour name used by the original UI for each state
 const BS_COLOR = { up: "primary", down: "danger", pending: "warning", maintenance: "maintenance", unknown: "secondary", paused: "secondary" };
 const VALID_STATUS = [ "all", "up", "down", "pending", "maintenance", "unknown", "paused" ];
+const OUTAGE_RATIO = 0.5; // >= 50% of active devices down at once => likely monitoring-side / uplink failure
+const OUTAGE_MIN_DEVICES = 5; // never flag tiny scopes
+const FLAP_WINDOW_MS = 60 * 60 * 1000;
+const FLAP_MIN = 4; // UP<->DOWN transitions inside the window to count as unstable
+const ALERT_LIMIT = 12;
+const NOW_TICK_MS = 10000;
+const DENSITY_KEY = "networkDashboardDensity";
+const SORT_KEYS = [ "status", "name", "ip", "group", "uptime", "latency" ];
 
 /**
  * Parse a heartbeat time string (UTC, "YYYY-MM-DD HH:mm:ss[.SSS]") to epoch ms.
@@ -352,6 +508,95 @@ function hostFromUrl(url) {
     }
 }
 
+/**
+ * Remove a trailing "(192.168.x.x)" from a device name (the IP is shown on its own line).
+ * @param {string} name device name
+ * @returns {string} name without the trailing IP
+ */
+function stripIp(name) {
+    return String(name).replace(/\s*[([]\s*\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\s*[)\]]\s*$/, "").trim();
+}
+
+/**
+ * Drop redundant singular/plural duplicates ("switch" + "switches"), keeping the shorter name. Tags with a value are never dropped.
+ * @param {object[]} tags monitor tags
+ * @returns {object[]} tags without near-duplicates
+ */
+function dedupeTags(tags) {
+    const list = (tags || []).filter((t) => t && t.name);
+    const stem = (t) => String(t.name).toLowerCase().replace(/(es|s)$/, "");
+    const best = new Map();
+    for (const t of list) {
+        if (t.value) {
+            continue;
+        }
+        const k = stem(t);
+        const cur = best.get(k);
+        if (!cur || String(t.name).length < String(cur.name).length) {
+            best.set(k, t);
+        }
+    }
+    return list.filter((t) => t.value || best.get(stem(t)) === t);
+}
+
+/**
+ * One CSV cell: quoting + neutralise spreadsheet formula injection.
+ * @param {*} v value
+ * @returns {string} escaped cell
+ */
+function csvCell(v) {
+    let s = v == null ? "" : String(v);
+    if (/^[=+\-@\t\r]/.test(s)) {
+        s = "'" + s;
+    }
+    return /[",\r\n]/.test(s) ? "\"" + s.replace(/"/g, "\"\"") + "\"" : s;
+}
+
+/**
+ * SVG path for a sparkline in a 100 x 24 box (null values break the line).
+ * @param {(number|null)[]} series values
+ * @param {number} [min] fixed lower bound
+ * @param {number} [max] fixed upper bound
+ * @returns {string} path "d" ("" when fewer than 2 points)
+ */
+function sparkPath(series, min, max) {
+    const vals = series.filter((v) => v != null);
+    if (vals.length < 2) {
+        return "";
+    }
+    const lo = min != null ? min : Math.min(...vals);
+    const hi = max != null ? max : Math.max(...vals);
+    const n = Math.max(series.length - 1, 1);
+    let d = "";
+    let pen = false;
+    series.forEach((v, i) => {
+        if (v == null) {
+            pen = false;
+            return;
+        }
+        const y = hi === lo ? 12 : 22 - ((v - lo) / (hi - lo)) * 20;
+        d += (pen ? "L" : "M") + ((i / n) * 100).toFixed(1) + " " + y.toFixed(1) + " ";
+        pen = true;
+    });
+    return d.trim();
+}
+
+/**
+ * Difference between the average of the second half and the first half of a series.
+ * @param {(number|null)[]} series values
+ * @returns {number|null} delta (null when a half has no data)
+ */
+function halfDelta(series) {
+    const mid = Math.floor(series.length / 2);
+    const avg = (arr) => {
+        const v = arr.filter((x) => x != null);
+        return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+    };
+    const a = avg(series.slice(0, mid));
+    const b = avg(series.slice(mid));
+    return a == null || b == null ? null : b - a;
+}
+
 export default {
     components: { Tag, HeartbeatBar, Uptime, NetworkBulkEdit },
 
@@ -362,6 +607,21 @@ export default {
             showBulk: false,
             trend: { buckets: [], max: 1, start: 0, end: 0 },
             timers: [],
+            now: Date.now(),
+            gone: false,
+            breakdownMode: "tag",
+            outageExpanded: false,
+            alertsExpanded: false,
+            alertLimit: ALERT_LIMIT,
+            selected: {},
+            bulkIds: null,
+            acks: {},
+            acksAvailable: false,
+            ackHandler: null,
+            unackedOnly: false,
+            bulkBusy: false,
+            bulkProgress: "",
+            insight: { flap: {}, events: 0, mttrMs: null, resolvedN: 0 },
         };
     },
 
@@ -543,10 +803,6 @@ export default {
             return arr.sort((a, b) => b.down - a.down || natural(a.name, b.name));
         },
 
-        downNow() {
-            return this.rows.filter((r) => r.statusKey === "down").slice(0, 8);
-        },
-
         trendBars() {
             const b = this.trend.buckets;
             if (!b.length) {
@@ -604,8 +860,14 @@ export default {
             if (this.f.sort !== "status") {
                 q.o = this.f.sort;
             }
+            if (this.f.dir === "desc") {
+                q.r = "desc";
+            }
             if (this.f.view !== "tiles") {
                 q.v = this.f.view;
+            }
+            if (this.f.density === "compact") {
+                q.d = "compact";
             }
             return q;
         },
@@ -613,12 +875,262 @@ export default {
         scopeKey() {
             return this.rows.map((r) => r.id).join(",");
         },
+
+        activeCount() {
+            return this.rows.length - this.counts.paused;
+        },
+
+        downPct() {
+            return this.activeCount > 0 ? Math.round((this.counts.down / this.activeCount) * 100) : 0;
+        },
+
+        massOutage() {
+            return this.activeCount >= OUTAGE_MIN_DEVICES && this.counts.down / this.activeCount >= OUTAGE_RATIO;
+        },
+
+        alertsCollapsed() {
+            return this.massOutage && !this.outageExpanded;
+        },
+
+        /** Down first (longest outage first), then pending */
+        alerts() {
+            const list = this.rows.filter((r) => r.statusKey === "down" || r.statusKey === "pending");
+            return list.sort((a, b) => (a.statusKey === b.statusKey ? 0 : a.statusKey === "down" ? -1 : 1) || (this.ackOf(a.id) ? 1 : 0) - (this.ackOf(b.id) ? 1 : 0) || b.downMins - a.downMins || natural(a.name, b.name));
+        },
+
+        alertsView() {
+            return this.unackedOnly ? this.alerts.filter((r) => !this.ackOf(r.id)) : this.alerts;
+        },
+
+        shownAlerts() {
+            return this.alertsExpanded ? this.alertsView : this.alertsView.slice(0, ALERT_LIMIT);
+        },
+
+        unackedCount() {
+            return this.alerts.filter((r) => !this.ackOf(r.id)).length;
+        },
+
+        /** Newest heartbeat over ALL active devices (global freshness, independent of filters) */
+        lastBeatAt() {
+            let max = null;
+            for (const m of this.devices) {
+                if (!m.active) {
+                    continue;
+                }
+                const b = this.$root.lastHeartbeatList[m.id];
+                const t = b ? parseBeatTime(b.time) : NaN;
+                if (!Number.isNaN(t) && (max === null || t > max)) {
+                    max = t;
+                }
+            }
+            return max;
+        },
+
+        staleLimitMs() {
+            let maxInterval = 60;
+            for (const m of this.devices) {
+                if (m.active && m.interval > maxInterval) {
+                    maxInterval = m.interval;
+                }
+            }
+            return Math.max(120000, 3000 * maxInterval);
+        },
+
+        liveState() {
+            const sock = this.$root.socket;
+            const fmt = (ms) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+            if (sock && !sock.connected && !sock.firstConnect) {
+                return {
+                    key: "offline",
+                    led: "danger",
+                    label: this.L("Disconnected", "ขาดการเชื่อมต่อ"),
+                    title: "",
+                    detail: this.L(
+                        "Lost connection to the Kuma server. Everything below is frozen and may be out of date.",
+                        "ขาดการเชื่อมต่อกับเซิร์ฟเวอร์ Kuma ข้อมูลด้านล่างหยุดอัปเดตและอาจไม่เป็นปัจจุบัน"
+                    ),
+                };
+            }
+            const last = this.lastBeatAt;
+            if (last != null && this.now - last > this.staleLimitMs) {
+                const age = this.fmtMins(Math.floor((this.now - last) / 60000));
+                return {
+                    key: "stale",
+                    led: "warning",
+                    label: this.L("Stale data", "ข้อมูลค้าง") + " · " + age,
+                    title: "",
+                    detail: this.L(
+                        `No new heartbeat for ${age}. The monitoring server may be stalled; do not trust the figures below.`,
+                        `ไม่มี heartbeat ใหม่มา ${age} เซิร์ฟเวอร์ monitoring อาจค้าง อย่าเชื่อตัวเลขด้านล่าง`
+                    ),
+                };
+            }
+            return {
+                key: "live",
+                led: "primary",
+                label: last != null ? this.L("Live", "สด") + " · " + fmt(last) : "Live",
+                title: this.L("Time of the latest heartbeat received", "เวลาของ heartbeat ล่าสุดที่ได้รับ"),
+                detail: "",
+            };
+        },
+
+        /** Per-tag breakdown (a device with several tags is counted under each of them) */
+        byTag() {
+            const map = new Map();
+            for (const r of this.rows) {
+                const names = [ ...new Set((r.monitor.tags || []).map((t) => t && t.name).filter(Boolean)) ];
+                for (const k of names.length ? names : [ "" ]) {
+                    if (!map.has(k)) {
+                        map.set(k, { up: 0, down: 0, pending: 0, maintenance: 0, unknown: 0, paused: 0 });
+                    }
+                    map.get(k)[r.statusKey]++;
+                }
+            }
+            const arr = [];
+            for (const [ tagName, c ] of map) {
+                const total = Object.values(c).reduce((a, b) => a + b, 0);
+                arr.push({
+                    key: "t:" + tagName,
+                    tagName,
+                    name: tagName === "" ? this.L("No tag", "ไม่มีแท็ก") : tagName,
+                    total,
+                    down: c.down,
+                    segs: this.makeSegs(c, total),
+                });
+            }
+            return arr.sort((a, b) => b.down - a.down || natural(a.name, b.name));
+        },
+
+        bdMode() {
+            return this.hasGroups ? this.breakdownMode : "tag";
+        },
+
+        breakdownRows() {
+            return this.bdMode === "group" ? this.byGroup.map((g) => ({ ...g, key: "g:" + (g.id === "" ? "none" : g.id) })) : this.byTag;
+        },
+
+        availSeries() {
+            return this.trend.buckets.map((b) => {
+                const t = b.up + b.down + b.pending + b.maintenance;
+                return t > 0 ? (b.up / t) * 100 : null;
+            });
+        },
+
+        pingSeries() {
+            return this.trend.buckets.map((b) => (b.pingN > 0 ? b.pingSum / b.pingN : null));
+        },
+
+        avgPing() {
+            let sum = 0;
+            let n = 0;
+            for (const r of this.rows) {
+                if (r.statusKey === "up" && r.ping != null) {
+                    sum += r.ping;
+                    n++;
+                }
+            }
+            return n > 0 ? sum / n : null;
+        },
+
+        insightCards() {
+            const vs = this.L(" vs previous hour", " เทียบชั่วโมงก่อน");
+            const delta = (d, unit, goodWhenUp) => {
+                if (d == null) {
+                    return { text: "—", cls: "text-secondary" };
+                }
+                const flat = Math.abs(d) < 0.05;
+                return {
+                    text: (flat ? "▬ " : d > 0 ? "▲ " : "▼ ") + Math.abs(d).toFixed(1) + unit + vs,
+                    cls: flat ? "text-secondary" : d > 0 === goodWhenUp ? "text-primary" : "text-danger",
+                };
+            };
+            const a = delta(halfDelta(this.availSeries), " pp", true);
+            const p = delta(halfDelta(this.pingSeries), " ms", false);
+            const ap = this.avgPing;
+            const ins = this.insight;
+            const flapCount = Object.keys(ins.flap).length;
+            return [
+                {
+                    key: "avail",
+                    title: this.L("Availability", "ความพร้อมใช้งาน"),
+                    value: this.availabilityText,
+                    unit: "",
+                    spark: sparkPath(this.availSeries, 0, 100),
+                    sub: a.text,
+                    subClass: a.cls,
+                },
+                {
+                    key: "latency",
+                    title: this.L("Avg latency", "หน่วงเวลาเฉลี่ย"),
+                    value: ap == null ? "—" : ap < 10 ? ap.toFixed(1) : String(Math.round(ap)),
+                    unit: ap == null ? "" : "ms",
+                    spark: sparkPath(this.pingSeries),
+                    sub: p.text,
+                    subClass: p.cls,
+                },
+                {
+                    key: "mttr",
+                    title: "MTTR",
+                    value: ins.mttrMs == null ? "—" : this.fmtMins(Math.floor(ins.mttrMs / 60000)),
+                    unit: "",
+                    spark: "",
+                    sub: ins.resolvedN > 0
+                        ? `${ins.resolvedN} ${this.L("resolved incidents (loaded history)", "เหตุการณ์ที่แก้แล้ว (ประวัติที่โหลด)")}`
+                        : this.L("No resolved incidents yet", "ยังไม่มีเหตุการณ์ที่แก้แล้ว"),
+                    subClass: "text-secondary",
+                },
+                {
+                    key: "events",
+                    title: this.L("Events (1 h)", "เหตุการณ์ (1 ชม.)"),
+                    value: String(ins.events),
+                    unit: "",
+                    spark: "",
+                    sub: `${flapCount} ${this.L("unstable devices", "อุปกรณ์ไม่เสถียร")}`,
+                    subClass: flapCount > 0 ? "text-warning" : "text-secondary",
+                },
+            ];
+        },
+
+        columns() {
+            return [
+                { key: "status", label: this.L("Status", "สถานะ"), sort: "status" },
+                { key: "name", label: this.L("Name", "ชื่อ"), sort: "name" },
+                { key: "ip", label: "IP", sort: "ip" },
+                { key: "group", label: this.L("Group", "กลุ่ม"), sort: "group" },
+                { key: "tags", label: this.L("Tags", "แท็ก") },
+                { key: "uptime", label: this.L("Uptime 24h", "Uptime 24 ชม."), sort: "uptime" },
+                { key: "latency", label: this.L("Latency", "หน่วงเวลา"), sort: "latency" },
+                { key: "history", label: this.L("History", "ประวัติ"), cls: "bar-col" },
+            ];
+        },
+
+        /** Selection only counts rows that are currently visible in the table (never act on hidden rows) */
+        selectedRows() {
+            return this.f.view === "table" ? this.visibleRows.filter((r) => this.selected[r.id]) : [];
+        },
+
+        allVisibleSelected() {
+            return this.visibleRows.length > 0 && this.visibleRows.every((r) => this.selected[r.id]);
+        },
+
+        someVisibleSelected() {
+            return this.visibleRows.some((r) => this.selected[r.id]);
+        },
+
+        pausable() {
+            return this.selectedRows.filter((r) => r.statusKey !== "paused");
+        },
+
+        resumable() {
+            return this.selectedRows.filter((r) => r.statusKey === "paused");
+        },
     },
 
     watch: {
         f: {
             deep: true,
             handler() {
+                this.saveDensity();
                 const cur = JSON.stringify(this.currentQuery);
                 const now = JSON.stringify(this.normalizeRouteQuery(this.$route.query));
                 if (cur !== now) {
@@ -638,6 +1150,13 @@ export default {
         scopeKey() {
             this.$nextTick(() => this.refreshTrend());
         },
+
+        // Re-sync the ack snapshot after a socket reconnect (pushes sent while offline were missed)
+        "$root.socket.connected"(connected) {
+            if (connected) {
+                this.fetchAcks();
+            }
+        },
     },
 
     mounted() {
@@ -646,9 +1165,31 @@ export default {
         this.timers.push(setTimeout(() => this.refreshTrend(), 2000));
         this.timers.push(setTimeout(() => this.refreshTrend(), 6000));
         this.timers.push(setInterval(() => this.refreshTrend(), 30000));
+        this.timers.push(setInterval(() => {
+            this.now = Date.now();
+        }, NOW_TICK_MS));
+
+        this.ackHandler = (payload) => {
+            if (payload && typeof payload === "object") {
+                this.acks = payload;
+                this.acksAvailable = true;
+            }
+        };
+        try {
+            this.$root.getSocket().on("telegramAcks", this.ackHandler);
+        } catch {
+            // socket not ready: the fetch below / the reconnect watcher will sync later
+        }
+        this.fetchAcks();
     },
 
     beforeUnmount() {
+        this.gone = true;
+        try {
+            this.$root.getSocket().off("telegramAcks", this.ackHandler);
+        } catch {
+            // ignore
+        }
         for (const t of this.timers) {
             clearTimeout(t);
             clearInterval(t);
@@ -676,8 +1217,10 @@ export default {
                 tag: typeof q.t === "string" ? q.t : "",
                 status: VALID_STATUS.includes(q.s) ? q.s : "all",
                 q: typeof q.q === "string" ? q.q : "",
-                sort: [ "status", "name", "ip" ].includes(q.o) ? q.o : "status",
+                sort: SORT_KEYS.includes(q.o) ? q.o : "status",
+                dir: q.r === "desc" ? "desc" : "asc",
                 view: q.v === "table" ? "table" : "tiles",
+                density: q.d === "compact" || q.d === "comfortable" ? q.d : this.loadDensity(),
             };
         },
 
@@ -699,8 +1242,14 @@ export default {
             if (p.sort !== "status") {
                 out.o = p.sort;
             }
+            if (p.dir === "desc") {
+                out.r = "desc";
+            }
             if (p.view !== "tiles") {
                 out.v = p.view;
+            }
+            if (p.density === "compact") {
+                out.d = "compact";
             }
             return out;
         },
@@ -721,13 +1270,30 @@ export default {
         },
 
         comparator(a, b) {
-            if (this.f.sort === "name") {
-                return natural(a.name, b.name);
+            const dir = this.f.dir === "desc" ? -1 : 1;
+            // null values always sort last, regardless of direction
+            const num = (x, y) => (x == null || y == null ? (x == null) - (y == null) : (x - y) * dir);
+            let c;
+            switch (this.f.sort) {
+                case "name":
+                    c = natural(a.name, b.name) * dir;
+                    break;
+                case "ip":
+                    c = (ipNum(a.host) - ipNum(b.host)) * dir;
+                    break;
+                case "group":
+                    c = natural(a.groupName, b.groupName) * dir;
+                    break;
+                case "uptime":
+                    c = num(a.uptime, b.uptime);
+                    break;
+                case "latency":
+                    c = num(a.ping, b.ping);
+                    break;
+                default:
+                    c = (STATUS_ORDER[a.statusKey] - STATUS_ORDER[b.statusKey]) * dir;
             }
-            if (this.f.sort === "ip") {
-                return ipNum(a.host) - ipNum(b.host) || natural(a.name, b.name);
-            }
-            return STATUS_ORDER[a.statusKey] - STATUS_ORDER[b.statusKey] || natural(a.name, b.name);
+            return c || natural(a.name, b.name);
         },
 
         /**
@@ -768,10 +1334,15 @@ export default {
             const groupName = parent ? parent.name : "";
             const tagNames = (m.tags || []).map((t) => t.name).join(" ");
 
+            const di = statusKey === "down" ? this.downInfo(m.id) : null;
+
             return {
                 id: m.id,
                 monitor: m,
                 name: m.name || "",
+                displayName: stripIp(m.name || "") || m.name || "",
+                tags: dedupeTags(m.tags),
+                uptime: this.uptimeOf(m.id),
                 host,
                 parentId: m.parent != null ? m.parent : null,
                 groupName,
@@ -779,7 +1350,8 @@ export default {
                 statusText,
                 color: BS_COLOR[statusKey],
                 ping: beat && beat.ping != null ? beat.ping : null,
-                downFor: statusKey === "down" ? this.downDuration(m.id) : "",
+                downFor: di ? di.text : "",
+                downMins: di ? di.mins : 0,
                 search: `${m.name} ${host} ${groupName} ${tagNames}`.toLowerCase(),
             };
         },
@@ -787,12 +1359,12 @@ export default {
         /**
          * How long a monitor has been down, from the locally loaded heartbeats.
          * @param {number} id monitor id
-         * @returns {string} e.g. "3h 12m" ("≥" when the whole loaded history is DOWN)
+         * @returns {{text: string, mins: number}} text e.g. "3h 12m" ("≥" when the whole loaded history is DOWN)
          */
-        downDuration(id) {
+        downInfo(id) {
             const list = this.$root.heartbeatList[id];
             if (!list || list.length === 0) {
-                return "";
+                return { text: "", mins: 0 };
             }
             let i = list.length - 1;
             while (i >= 0 && list[i].status === DOWN) {
@@ -801,27 +1373,44 @@ export default {
             const sinceBeat = list[i + 1];
             const since = sinceBeat ? parseBeatTime(sinceBeat.time) : NaN;
             if (Number.isNaN(since)) {
-                return "";
+                return { text: "", mins: 0 };
             }
             const mins = Math.max(0, Math.floor((Date.now() - since) / 60000));
-            const d = Math.floor(mins / 1440);
-            const h = Math.floor((mins % 1440) / 60);
-            const m = mins % 60;
-            const u = { d: this.L("d", " วัน"), h: this.L("h", " ชม."), m: this.L("m", " นาที") };
-            let txt;
-            if (d > 0) {
-                txt = `${d}${u.d} ${h}${u.h}`;
-            } else if (h > 0) {
-                txt = `${h}${u.h} ${m}${u.m}`;
-            } else {
-                txt = `${m}${u.m}`;
-            }
-            return (i < 0 ? "≥ " : "") + txt;
+            return { text: (i < 0 ? "≥ " : "") + this.fmtMins(mins), mins };
         },
 
         /**
-         * Rebuild the 2-hour status trend from the heartbeats already in memory (no extra server load).
-         * Not reactive on purpose: it runs every 30 s and when the filtered set changes.
+         * Format minutes as "2d 16h" / "3h 12m" / "5m" (localised units).
+         * @param {number} mins minutes
+         * @returns {string} text
+         */
+        fmtMins(mins) {
+            const u = { d: this.L("d", " วัน"), h: this.L("h", " ชม."), m: this.L("m", " นาที") };
+            if (mins < 1) {
+                return "<1" + u.m;
+            }
+            const d = Math.floor(mins / 1440);
+            const h = Math.floor((mins % 1440) / 60);
+            const m = mins % 60;
+            if (d > 0) {
+                return `${d}${u.d} ${h}${u.h}`;
+            }
+            return h > 0 ? `${h}${u.h} ${m}${u.m}` : `${m}${u.m}`;
+        },
+
+        /**
+         * Latest 24 h uptime (0..1) of a monitor, null when not loaded yet.
+         * @param {number} id monitor id
+         * @returns {number|null} uptime ratio
+         */
+        uptimeOf(id) {
+            const u = this.$root.uptimeList && this.$root.uptimeList[id + "_24"];
+            return typeof u === "number" ? u : null;
+        },
+
+        /**
+         * Rebuild the 2-hour status trend + latency series + incident / flapping stats from the heartbeats already in memory
+         * (no extra server load). Not reactive on purpose: it runs every 30 s and when the filtered set changes.
          * @returns {void}
          */
         refreshTrend() {
@@ -833,7 +1422,14 @@ export default {
                 down: 0,
                 pending: 0,
                 maintenance: 0,
+                pingSum: 0,
+                pingN: 0,
             }));
+            const flapSince = end - FLAP_WINDOW_MS;
+            const flap = {};
+            let events = 0;
+            let resolvedMs = 0;
+            let resolvedN = 0;
 
             for (const r of this.rows) {
                 if (r.statusKey === "paused") {
@@ -856,6 +1452,10 @@ export default {
                     }
                     if (last.status === UP) {
                         buckets[i].up++;
+                        if (last.ping != null) {
+                            buckets[i].pingSum += last.ping;
+                            buckets[i].pingN++;
+                        }
                     } else if (last.status === DOWN) {
                         buckets[i].down++;
                     } else if (last.status === PENDING) {
@@ -864,10 +1464,256 @@ export default {
                         buckets[i].maintenance++;
                     }
                 }
+
+                // UP<->DOWN transitions (PENDING / MAINTENANCE ignored): flapping + resolved incident durations.
+                // An incident only counts when its start was observed (history must not begin inside the outage).
+                let prev = null;
+                let downStart = NaN;
+                let n = 0;
+                for (let k = 0; k < list.length; k++) {
+                    const s = list[k].status;
+                    if (s !== UP && s !== DOWN) {
+                        continue;
+                    }
+                    const tk = times[k];
+                    if (prev !== null && s !== prev) {
+                        if (tk >= flapSince) {
+                            n++;
+                        }
+                        if (s === DOWN) {
+                            downStart = tk;
+                        } else if (!Number.isNaN(downStart) && !Number.isNaN(tk) && tk >= downStart) {
+                            resolvedMs += tk - downStart;
+                            resolvedN++;
+                            downStart = NaN;
+                        }
+                    }
+                    prev = s;
+                }
+                events += n;
+                if (n >= FLAP_MIN) {
+                    flap[r.id] = n;
+                }
             }
 
             const max = Math.max(1, ...buckets.map((b) => b.up + b.down + b.pending + b.maintenance));
             this.trend = { buckets, max, start, end };
+            this.insight = { flap, events, mttrMs: resolvedN > 0 ? resolvedMs / resolvedN : null, resolvedN };
+        },
+
+        /**
+         * Open the bulk-settings dialog for the whole filter (ids = null) or for a table selection.
+         * @param {number[]|null} ids monitor ids, null = no restriction
+         * @returns {void}
+         */
+        openBulk(ids) {
+            this.bulkIds = ids && ids.length ? ids.slice() : null;
+            this.showBulk = true;
+        },
+
+        /**
+         * Load the Telegram acknowledge snapshot. A server without the API never answers: the timeout
+         * leaves the feature hidden (acksAvailable stays false) instead of showing errors.
+         * @returns {void}
+         */
+        fetchAcks() {
+            let sock;
+            try {
+                sock = this.$root.getSocket();
+            } catch {
+                return;
+            }
+            sock.timeout(5000).emit("getTelegramAcks", (err, res) => {
+                if (this.gone || err || !res || !res.ok) {
+                    return;
+                }
+                this.acks = res.acks || {};
+                this.acksAvailable = true;
+            });
+        },
+
+        ackOf(id) {
+            return this.acks[id] || null;
+        },
+
+        ackTitle(id) {
+            const a = this.ackOf(id);
+            if (!a) {
+                return "";
+            }
+            const when = new Date(a.ackedAt).toLocaleString();
+            const left = Date.parse(a.expiresAt) - Date.now();
+            const tail = left > 0
+                ? this.L(`expires in ${this.fmtMins(Math.floor(left / 60000))}`, `หมดอายุใน ${this.fmtMins(Math.floor(left / 60000))}`)
+                : this.L("expired (cleanup pending)", "หมดอายุแล้ว (รอระบบเคลียร์)");
+            return this.L(`Acknowledged via Telegram by ${a.ackedBy} at ${when} · ${tail}`, `รับทราบผ่าน Telegram โดย ${a.ackedBy} เมื่อ ${when} · ${tail}`);
+        },
+
+        flapOf(id) {
+            return this.insight.flap[id] || 0;
+        },
+
+        flapTitle(id) {
+            return this.L(
+                `Unstable: ${this.flapOf(id)} UP/DOWN changes in the last hour`,
+                `ไม่เสถียร: เปลี่ยนสถานะ UP/DOWN ${this.flapOf(id)} ครั้งใน 1 ชม.ที่ผ่านมา`
+            );
+        },
+
+        makeSegs(c, total) {
+            const order = [ "down", "pending", "maintenance", "unknown", "paused", "up" ];
+            const labels = { up: this.$t("Up"), down: this.$t("Down"), pending: this.$t("Pending"), maintenance: this.$t("Maintenance"), unknown: this.$t("Unknown"), paused: this.$t("pauseDashboardHome") };
+            return order.filter((k) => c[k] > 0).map((k) => ({ key: k, color: COLORS[k], count: c[k], label: labels[k], pct: (c[k] / total) * 100 }));
+        },
+
+        pickBreakdown(g) {
+            if (this.bdMode === "group") {
+                if (g.id !== "") {
+                    this.f.group = g.id;
+                }
+            } else if (g.tagName) {
+                this.f.tag = g.tagName;
+            }
+        },
+
+        setSort(key) {
+            if (this.f.sort === key) {
+                this.f.dir = this.f.dir === "desc" ? "asc" : "desc";
+            } else {
+                this.f.sort = key;
+                this.f.dir = "asc";
+            }
+        },
+
+        loadDensity() {
+            try {
+                return localStorage.getItem(DENSITY_KEY) === "compact" ? "compact" : "comfortable";
+            } catch {
+                return "comfortable";
+            }
+        },
+
+        saveDensity() {
+            try {
+                localStorage.setItem(DENSITY_KEY, this.f.density);
+            } catch {
+                // storage unavailable (private mode / quota): density just is not remembered
+            }
+        },
+
+        toggleOne(id, checked) {
+            if (checked) {
+                this.selected[id] = true;
+            } else {
+                delete this.selected[id];
+            }
+        },
+
+        toggleAll(checked) {
+            for (const r of this.visibleRows) {
+                this.toggleOne(r.id, checked);
+            }
+        },
+
+        /**
+         * socket.emit(event, id) as a promise that always resolves (10 s timeout, never throws).
+         * @param {string} event socket event
+         * @param {number} id monitor id
+         * @returns {Promise<object>} server response or {ok:false}
+         */
+        emitAsync(event, id) {
+            return new Promise((resolve) => {
+                let done = false;
+                const finish = (res) => {
+                    if (!done) {
+                        done = true;
+                        clearTimeout(to);
+                        resolve(res && typeof res === "object" ? res : { ok: false });
+                    }
+                };
+                const to = setTimeout(() => finish({ ok: false, msg: "timeout" }), 10000);
+                try {
+                    this.$root.getSocket().emit(event, id, finish);
+                } catch {
+                    finish({ ok: false });
+                }
+            });
+        },
+
+        /**
+         * Pause / resume the selected + visible devices one by one (sequential: no burst on the server).
+         * @param {boolean} pause true = pause, false = resume
+         * @returns {Promise<void>}
+         */
+        async bulkPauseResume(pause) {
+            const targets = (pause ? this.pausable : this.resumable).slice();
+            if (this.bulkBusy || targets.length === 0) {
+                return;
+            }
+            const q = pause
+                ? this.L(`Pause ${targets.length} monitors?`, `หยุดชั่วคราว ${targets.length} มอนิเตอร์?`)
+                : this.L(`Resume ${targets.length} monitors?`, `เปิดใช้งานต่อ ${targets.length} มอนิเตอร์?`);
+            if (!window.confirm(q)) {
+                return;
+            }
+            this.bulkBusy = true;
+            let ok = 0;
+            let fail = 0;
+            for (let i = 0; i < targets.length && !this.gone; i++) {
+                this.bulkProgress = `${i + 1} / ${targets.length}`;
+                const res = await this.emitAsync(pause ? "pauseMonitor" : "resumeMonitor", targets[i].id);
+                if (res.ok) {
+                    ok++;
+                } else {
+                    fail++;
+                }
+            }
+            this.bulkBusy = false;
+            this.bulkProgress = "";
+            if (this.gone) {
+                return;
+            }
+            this.selected = {};
+            const msg = this.L(`Done: ${ok} succeeded, ${fail} failed`, `เสร็จสิ้น: สำเร็จ ${ok} ล้มเหลว ${fail}`);
+            if (fail > 0) {
+                this.$root.toastError(msg);
+            } else {
+                this.$root.toastSuccess(msg);
+            }
+        },
+
+        /**
+         * Download the currently visible rows as CSV (UTF-8 BOM so Excel reads Thai correctly).
+         * @returns {void}
+         */
+        exportCsv() {
+            const head = [ "Status", "Name", "IP", "Group", "Tags", "Uptime 24h (%)", "Latency (ms)", "Down for" ];
+            const lines = [ head.map(csvCell).join(",") ];
+            for (const r of this.visibleRows) {
+                const tags = (r.monitor.tags || []).map((t) => (t.value ? `${t.name}:${t.value}` : t.name)).join(" | ");
+                lines.push([
+                    r.statusText,
+                    r.name,
+                    r.host,
+                    r.groupName,
+                    tags,
+                    r.uptime != null ? (r.uptime * 100).toFixed(2) : "",
+                    r.ping != null ? r.ping : "",
+                    r.downFor,
+                ].map(csvCell).join(","));
+            }
+            const blob = new Blob([ "\uFEFF" + lines.join("\r\n") ], { type: "text/csv;charset=utf-8" });
+            const url = URL.createObjectURL(blob);
+            const d = new Date();
+            const p2 = (x) => String(x).padStart(2, "0");
+            const stamp = `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`;
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = `network-${stamp}.csv`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
         },
     },
 };
@@ -1000,7 +1846,7 @@ export default {
 }
 .group-row {
     display: grid;
-    grid-template-columns: minmax(80px, 1fr) 2fr 36px;
+    grid-template-columns: minmax(80px, 1fr) 2fr 64px;
     align-items: center;
     gap: 10px;
     padding: 4px 6px;
@@ -1177,9 +2023,162 @@ export default {
     gap: 4px;
 }
 
+/* Compact density */
+.tile-grid.compact {
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    gap: 8px;
+}
+.compact .tile {
+    padding: 8px 10px !important;
+}
+.compact .tile-bar,
+.compact .tile-tags {
+    display: none;
+}
+.compact .tile-meta {
+    margin: 4px 0 0;
+}
+
+/* Live indicator */
+.live-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 2px 10px;
+    border-radius: 12px;
+    background: rgba(128, 128, 128, 0.15);
+    font-size: 12px;
+    white-space: nowrap;
+}
+.live-pill .led {
+    width: 10px;
+    height: 10px;
+}
+
+/* Insight KPIs */
+.insight-wrap {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(128, 128, 128, 0.25);
+}
+.insight {
+    height: 100%;
+    border-radius: 12px;
+    padding: 8px 10px;
+    background: rgba(128, 128, 128, 0.07);
+}
+.insight-title {
+    font-size: 13px;
+    opacity: 0.75;
+}
+.insight-value {
+    font-size: 26px;
+    font-weight: bold;
+    line-height: 1.2;
+}
+.insight-unit {
+    margin-left: 4px;
+    font-size: 13px;
+    font-weight: normal;
+    opacity: 0.7;
+}
+.insight-sub {
+    min-height: 16px;
+    font-size: 12px;
+}
+.spark {
+    display: block;
+    width: 100%;
+    height: 24px;
+    opacity: 0.75;
+}
+.spark path {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    vector-effect: non-scaling-stroke;
+}
+
+/* Active alerts */
+.alert-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 4px 12px;
+    max-height: 320px;
+    overflow-y: auto;
+}
+.alert-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 4px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 14px;
+}
+.alert-row:hover {
+    background-color: rgba(128, 128, 128, 0.12);
+}
+.alert-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.flap {
+    font-size: 11px;
+}
+.ack-chip {
+    max-width: 40%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+    font-weight: normal;
+    background-color: rgba(128, 128, 128, 0.3);
+    color: inherit;
+}
+
+/* Bulk bar + selectable / sortable table */
+.bulk-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+.sel-col {
+    width: 36px;
+}
+th.sortable {
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+}
+.sort-arrow {
+    margin-left: 4px;
+    font-size: 10px;
+}
+tr.selected > td {
+    background-color: rgba(128, 128, 128, 0.12);
+}
+table,
+thead,
+thead tr {
+    background-color: inherit;
+}
+thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background-color: inherit;
+}
+
 /* Table */
 .table-wrapper {
-    overflow-x: auto;
+    overflow: auto;
+    max-height: 75vh;
 }
 .table-shadow-box {
     padding: 20px;

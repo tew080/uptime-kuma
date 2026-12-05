@@ -42,6 +42,44 @@ function isMonitorAcknowledged(monitorId) {
 
 const ACK_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
+/**
+ * Called after the ack map changed (ack created / cleared / expired).
+ * telegram-polling.js registers this to push the new state to the Kuma web UI.
+ * @type {(() => void)|null}
+ */
+let _onChangeCallback = null;
+
+/** @param {() => void} cb */
+function setOnChangeCallback(cb) {
+    _onChangeCallback = cb;
+}
+
+function _notifyChange() {
+    try {
+        if (typeof _onChangeCallback === "function") {
+            _onChangeCallback();
+        }
+    } catch {
+        // a UI push must never break acknowledge / recovery
+    }
+}
+
+/**
+ * Ack state that is safe to send to the browser: NEVER includes botToken / chatId / messageId / originalText.
+ * @returns {Object<string, {ackedBy: string, ackedAt: string, expiresAt: string}>} keyed by monitor id
+ */
+function getPublicAcks() {
+    const out = {};
+    for (const [ id, v ] of acknowledgedMonitors) {
+        out[id] = {
+            ackedBy:   v.ackedBy,
+            ackedAt:   v.ackedAt,
+            expiresAt: new Date(Date.parse(v.ackedAt) + ACK_TTL_MS).toISOString(),
+        };
+    }
+    return out;
+}
+
 // ─── Persistence ──────────────────────────────────────────────────────────────
 
 /** เขียนสถานะทั้งหมดลงไฟล์ (เขียนไฟล์ชั่วคราวแล้วเปลี่ยนชื่อ กันไฟล์พังถ้าดับกลางคัน) */
@@ -123,6 +161,7 @@ function setMonitorAcknowledged(monitorId, info) {
     };
     acknowledgedMonitors.set(id, current);
     _saveToDisk();
+    _notifyChange();
     return { created: true, current, replaced: prev };
 }
 
@@ -139,6 +178,7 @@ function clearMonitorAcknowledged(monitorId, reason = "recovered") {
     }
     acknowledgedMonitors.delete(id);
     _saveToDisk();
+    _notifyChange();
 
     // Fire async callback – errors are suppressed so monitor recovery is never blocked
     if (typeof _onClearCallback === "function") {
@@ -172,6 +212,7 @@ function clearExpiredAcks(onExpired) {
     }
     if (removed) {
         _saveToDisk();
+        _notifyChange();
     }
 }
 
@@ -183,5 +224,7 @@ module.exports = {
     clearMonitorAcknowledged,
     getAckInfo,
     setOnClearCallback,
+    setOnChangeCallback,
+    getPublicAcks,
     clearExpiredAcks,
 };

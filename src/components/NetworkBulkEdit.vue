@@ -32,6 +32,9 @@
                     </div>
                 </div>
                 <p class="fw-bold">{{ L("Target devices", "อุปกรณ์เป้าหมาย") }}: {{ targets.length }}</p>
+                <p v-if="ids" class="text-secondary small">
+                    {{ L(`Limited to the ${ids.length} devices selected in the table; the filters above narrow them further.`, `จำกัดเฉพาะ ${ids.length} รายการที่เลือกจากตาราง ตัวกรองด้านบนจะกรองเพิ่มจากรายการนี้`) }}
+                </p>
 
                 <label class="form-label">{{ L("Change monitor type to", "เปลี่ยนประเภทมอนิเตอร์เป็น") }}</label>
                 <select v-model="newType" class="form-select mb-2">
@@ -217,6 +220,8 @@ export default {
         tagOptions: { type: Array, required: true },
         initialGroup: { type: [ Number, String ], default: "" },
         initialTag: { type: String, default: "" },
+        /** Optional: restrict the targets to these monitor ids (selection made on the dashboard table) */
+        ids: { type: Array, default: null },
     },
     emits: [ "close" ],
 
@@ -261,7 +266,11 @@ export default {
             return [ ...new Set(Object.values(this.$root.monitorList).map((m) => m.type)) ].filter((t) => t !== "group").sort();
         },
 
-        /** Monitors (not groups) matching group (nested included) AND tag AND type */
+        idSet() {
+            return this.ids ? new Set(this.ids) : null;
+        },
+
+        /** Monitors (not groups) matching group (nested included) AND tag AND type (AND the optional id selection) */
         targets() {
             const list = this.$root.monitorList;
             const inGroup = (m) => {
@@ -278,6 +287,7 @@ export default {
             };
             return Object.values(list)
                 .filter((m) => m && m.type !== "group")
+                .filter((m) => !this.idSet || this.idSet.has(m.id))
                 .filter((m) => this.sel.group === "" || inGroup(m))
                 .filter((m) => !this.sel.tag || (m.tags || []).some((t) => t.name === this.sel.tag))
                 .filter((m) => !this.sel.type || m.type === this.sel.type)

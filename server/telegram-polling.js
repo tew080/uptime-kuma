@@ -19,6 +19,8 @@ const {
     getAckInfo,
     ACK_TTL_MS,
     setOnClearCallback,
+    setOnChangeCallback,
+    getPublicAcks,
     clearExpiredAcks,
 } = require("./telegram-ack-state");
 
@@ -42,6 +44,76 @@ setOnClearCallback(async (monitorId, info, reason) => {
     }
 });
 
+// ─── Web UI API: ack state -> Network Dashboard ───────────────────────────────
+// - socket event "getTelegramAcks" (callback)  : snapshot, login required
+// - socket event "telegramAcks" (server push)  : full snapshot after every change, logged-in sockets only
+// uptime-kuma-server / util-server are required lazily (circular-import safe, io exists only after startup).
+
+let _ackApiRegistered = false;
+
+/** @type {NodeJS.Timeout|null} */
+let _broadcastTimer = null;
+
+/** @returns {import("socket.io").Server} */
+function _getIo() {
+    const { UptimeKumaServer } = require("./uptime-kuma-server");
+    return UptimeKumaServer.getInstance().io;
+}
+
+/** Debounced (250 ms) push so a burst of acks becomes one message. */
+function _broadcastAcks() {
+    if (_broadcastTimer) {
+        return;
+    }
+    _broadcastTimer = setTimeout(() => {
+        _broadcastTimer = null;
+        try {
+            const payload = getPublicAcks();
+            for (const s of _getIo().sockets.sockets.values()) {
+                if (s.userID) {
+                    s.emit("telegramAcks", payload);
+                }
+            }
+        } catch (e) {
+            log.debug("telegram-polling", "ack broadcast skipped: " + e.message);
+        }
+    }, 250);
+    _broadcastTimer.unref?.();
+}
+
+setOnChangeCallback(_broadcastAcks);
+
+/** Idempotent. Binds "getTelegramAcks" on every current and future socket. */
+function _registerAckSocketApi() {
+    if (_ackApiRegistered) {
+        return;
+    }
+    try {
+        const io = _getIo();
+        const { checkLogin } = require("./util-server");
+        const bind = (socket) => {
+            socket.on("getTelegramAcks", (callback) => {
+                if (typeof callback !== "function") {
+                    return;
+                }
+                try {
+                    checkLogin(socket);
+                    callback({ ok: true, acks: getPublicAcks() });
+                } catch (e) {
+                    callback({ ok: false, msg: e.message });
+                }
+            });
+        };
+        io.on("connection", bind);
+        for (const s of io.sockets.sockets.values()) {
+            bind(s);
+        }
+        _ackApiRegistered = true;
+    } catch (e) {
+        log.warn("telegram-polling", "Could not register ack socket API: " + e.message);
+    }
+}
+
 // ─── Public API ───────────────────────────────────────────────────────────────
 
 /**
@@ -50,6 +122,7 @@ setOnClearCallback(async (monitorId, info, reason) => {
  * @returns {Promise<void>}
  */
 async function startAllPolling() {
+    _registerAckSocketApi();
     let rows;
     try {
         // ตาราง notification ไม่มีคอลัมน์ type (ชนิดอยู่ใน JSON ของ config) จึงดึง config มากรองใน JS
