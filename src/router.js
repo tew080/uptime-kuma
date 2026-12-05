@@ -4,6 +4,8 @@ import EmptyLayout from "./layouts/EmptyLayout.vue";
 import Layout from "./layouts/Layout.vue";
 import Dashboard from "./pages/Dashboard.vue";
 import DashboardHome from "./pages/DashboardHome.vue";
+import NetworkDashboard from "./pages/NetworkDashboard.vue";
+import NetworkDetails from "./pages/NetworkDetails.vue";
 import Details from "./pages/Details.vue";
 import EditMonitor from "./pages/EditMonitor.vue";
 import EditMaintenance from "./pages/EditMaintenance.vue";
@@ -162,6 +164,15 @@ const routes = [
                         component: EditMaintenance,
                     },
                 ],
+            },
+            // Network Dashboard (separate full-width menu, no monitor list sidebar)
+            {
+                path: "/network",
+                component: NetworkDashboard,
+            },
+            {
+                path: "/network/:id",
+                component: NetworkDetails,
             },
         ],
     },

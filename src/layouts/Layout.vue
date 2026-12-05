@@ -45,6 +45,28 @@
                         {{ $t("Dashboard") }}
                     </router-link>
                 </li>
+                <li v-if="$root.loggedIn" class="nav-item me-2">
+                    <router-link to="/network" class="nav-link">
+                        <svg
+                            class="nav-net-icon"
+                            viewBox="0 0 24 24"
+                            width="1em"
+                            height="1em"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            aria-hidden="true"
+                        >
+                            <rect x="9" y="2" width="6" height="5" rx="1" />
+                            <rect x="2" y="17" width="6" height="5" rx="1" />
+                            <rect x="16" y="17" width="6" height="5" rx="1" />
+                            <path d="M12 7v5M5 17v-5h14v5" />
+                        </svg>
+                        {{ $i18n && $i18n.locale && $i18n.locale.toLowerCase().startsWith("th") ? "แดชบอร์ดเครือข่าย" : "Network Dashboard" }}
+                    </router-link>
+                </li>
                 <li v-if="$root.loggedIn" class="nav-item">
                     <div class="dropdown dropdown-profile-pic">
                         <div class="nav-link" data-bs-toggle="dropdown">
@@ -304,6 +326,11 @@ main {
 
 .title {
     font-weight: bold;
+}
+
+.nav-net-icon {
+    vertical-align: -0.125em;
+    margin-right: 0.25em;
 }
 
 .nav {
