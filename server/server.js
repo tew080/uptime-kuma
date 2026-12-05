@@ -872,6 +872,10 @@ let needSetup = false;
                 bean.interval = monitor.interval;
                 bean.retryInterval = monitor.retryInterval;
                 bean.resendInterval = monitor.resendInterval;
+                // ACK PATCH: save the Telegram Acknowledge toggle (skip if the client did not send it)
+                if (monitor.ackEnabled !== undefined) {
+                    bean.ack_enabled = Boolean(monitor.ackEnabled);
+                }
                 bean.hostname = monitor.hostname;
                 bean.game = monitor.game;
                 bean.maxretries = monitor.maxretries;

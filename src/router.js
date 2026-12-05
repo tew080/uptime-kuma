@@ -207,3 +207,12 @@ export const router = createRouter({
     history: createWebHistory(),
     routes,
 });
+
+// Network Dashboard is the home page.
+// The server (and Entry.vue) send "/" to "/dashboard", so redirect only when arriving from there.
+// The "Dashboard" menu still opens the original dashboard.
+router.beforeEach((to, from) => {
+    if (to.path === "/dashboard" && from.path === "/") {
+        return { path: "/network", replace: true };
+    }
+});

@@ -7,10 +7,8 @@
             </router-link>
         </div>
 
-        <div class="details-wrap">
-            <!-- Reuses the stock monitor details page (reads $route.params.id); :key re-mounts it when the id changes -->
-            <Details :key="$route.params.id" />
-        </div>
+        <!-- Reuses the stock monitor details page (reads $route.params.id); :key re-mounts it when the id changes -->
+        <Details :key="$route.params.id" />
     </div>
 </template>
 
@@ -34,9 +32,5 @@ export default {
     padding-left: 1.5rem;
     padding-right: 1.5rem;
     padding-bottom: 2rem;
-}
-
-.details-wrap {
-    max-width: 1400px;
 }
 </style>

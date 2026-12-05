@@ -153,7 +153,7 @@ class Monitor extends BeanModel {
             retryInterval: this.retryInterval,
             retryOnlyOnStatusCodeFailure: Boolean(this.retry_only_on_status_code_failure),
             resendInterval: this.resendInterval,
-            ackEnabled: Boolean(this.ack_enabled),
+            ackEnabled: this.ack_enabled !== false && this.ack_enabled !== 0,
             keyword: this.keyword,
             invertKeyword: this.isInvertKeyword(),
             expiryNotification: this.isEnabledExpiryNotification(),

@@ -1,7 +1,7 @@
 <template>
     <transition name="slide-fade" appear>
         <div v-if="monitor">
-            <router-link v-if="group !== ''" :to="monitorURL(monitor.parent)">
+            <router-link v-if="group !== ''" :to="groupURL">
                 {{ group }}
             </router-link>
             <h1>
@@ -587,6 +587,21 @@ export default {
             return this.monitor.path.slice(0, -1).join(" / ");
         },
 
+        /** Is this page shown inside the Network Dashboard (/network/:id)? */
+        isNetworkView() {
+            return this.$route.path.startsWith("/network/");
+        },
+
+        /** Group link target: stay in the Network Dashboard, filtered to that group */
+        groupURL() {
+            if (!this.isNetworkView) {
+                return this.monitorURL(this.monitor.parent);
+            }
+            // keep sort / view, drop filters that could hide devices of the group
+            const { o, v } = this.$route.query;
+            return { path: "/network", query: { g: this.monitor.parent, o, v } };
+        },
+
         pushURL() {
             return this.$root.baseURL + "/api/push/" + this.monitor.pushToken + "?status=up&msg=OK&ping=";
         },
@@ -718,7 +733,9 @@ export default {
             this.$root.deleteMonitor(this.monitor.id, this.deleteChildrenMonitors, (res) => {
                 this.$root.toastRes(res);
                 if (res.ok) {
-                    this.$router.push("/dashboard");
+                    this.$router.push(
+                        this.isNetworkView ? { path: "/network", query: this.$route.query } : "/dashboard"
+                    );
                 }
             });
         },

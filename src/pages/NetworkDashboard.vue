@@ -6,8 +6,20 @@
             <div class="text-secondary small">
                 {{ L("Showing", "แสดง") }} {{ visibleRows.length }} / {{ rows.length }}
                 {{ L("devices", "อุปกรณ์") }}
+                <button type="button" class="btn btn-primary ms-3" @click="showBulk = true">
+                    {{ L("Bulk settings", "ตั้งค่าแบบกลุ่ม") }}
+                </button>
             </div>
         </div>
+
+        <NetworkBulkEdit
+            v-if="showBulk"
+            :group-options="groupOptions"
+            :tag-options="tagOptions"
+            :initial-group="f.group"
+            :initial-tag="f.tag"
+            @close="showBulk = false"
+        />
 
         <!-- KPI cards (same figures as the original Quick Stats, scoped to the current group / tag filter) -->
         <div class="shadow-box big-padding mb-3">
@@ -276,6 +288,7 @@
 import Tag from "../components/Tag.vue";
 import HeartbeatBar from "../components/HeartbeatBar.vue";
 import Uptime from "../components/Uptime.vue";
+import NetworkBulkEdit from "../components/NetworkBulkEdit.vue";
 import { UP, DOWN, PENDING, MAINTENANCE } from "../util.ts";
 
 const TREND_BUCKETS = 40;
@@ -340,12 +353,13 @@ function hostFromUrl(url) {
 }
 
 export default {
-    components: { Tag, HeartbeatBar, Uptime },
+    components: { Tag, HeartbeatBar, Uptime, NetworkBulkEdit },
 
     data() {
         return {
             f: this.parseQuery(this.$route.query),
             colors: COLORS,
+            showBulk: false,
             trend: { buckets: [], max: 1, start: 0, end: 0 },
             timers: [],
         };
@@ -869,6 +883,12 @@ export default {
 .panel-title {
     font-weight: 600;
     margin-bottom: 1rem;
+}
+
+/* Selected view button (Tiles / Table) */
+.btn-group .btn-normal.active {
+    background-color: rgba(128, 128, 128, 0.35);
+    border-color: rgba(128, 128, 128, 0.55);
 }
 
 /* KPI */
