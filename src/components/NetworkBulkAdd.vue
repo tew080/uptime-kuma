@@ -1,0 +1,1083 @@
+<template>
+    <div class="bulk-add">
+        <!-- ===================== STEP 1: form ===================== -->
+        <template v-if="step === 'form'">
+            <div class="shadow-box big-padding mb-3">
+                <h4 class="mb-1">{{ L("Devices to add", "รายการอุปกรณ์ที่จะเพิ่ม") }}</h4>
+                <p class="text-secondary small mb-2">
+                    {{
+                        L(
+                            "Paste or load: Nagios `define host { host_name / address / alias / hostgroups }` blocks, or one device per line (IP, name IP, name,IP,alias,hostgroups) or an IP range like 192.168.200.10-50.",
+                            "วางหรือโหลดไฟล์: บล็อก Nagios `define host { host_name / address / alias / hostgroups }` หรือบรรทัดละ 1 อุปกรณ์ (IP, ชื่อ IP, ชื่อ,IP,alias,hostgroups) หรือช่วง IP เช่น 192.168.200.10-50"
+                        )
+                    }}
+                </p>
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                    <label class="btn btn-sm btn-outline-secondary mb-0">
+                        {{ L("Load file…", "โหลดไฟล์…") }}
+                        <input type="file" accept=".cfg,.conf,.txt,.csv,.tsv" class="d-none" @change="onFile" />
+                    </label>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" @click="insertExample">{{ L("Example", "ตัวอย่าง") }}</button>
+                    <button v-if="text" type="button" class="btn btn-sm btn-outline-secondary" @click="text = ''">{{ L("Clear", "ล้าง") }}</button>
+                    <span class="text-secondary small ms-auto">
+                        {{ parsed.hosts.length }} {{ L("devices", "อุปกรณ์") }}
+                        <span v-if="parsed.errors.length" class="text-danger"> · {{ parsed.errors.length }} {{ L("invalid", "ไม่ถูกต้อง") }}</span>
+                    </span>
+                </div>
+                <textarea
+                    v-model="text"
+                    class="form-control mono"
+                    rows="10"
+                    spellcheck="false"
+                    :placeholder="'192.168.200.11\nSW-FL1-01 192.168.200.12\nSW-FL1-02,192.168.200.13,ชั้น 1 ห้อง IDF,switches\n192.168.200.20-30'"
+                ></textarea>
+                <ul v-if="parsed.errors.length" class="small text-danger mt-2 mb-0 ps-3">
+                    <li v-for="(e, i) in parsed.errors.slice(0, 5)" :key="i">{{ errorText(e) }}</li>
+                    <li v-if="parsed.errors.length > 5">… +{{ parsed.errors.length - 5 }}</li>
+                </ul>
+            </div>
+
+            <!-- Prefix rules + default types -->
+            <div class="shadow-box big-padding mb-3">
+                <h4 class="mb-1">{{ L("Rules by IP prefix", "กฎตามวง IP (prefix)") }}</h4>
+                <p class="text-secondary small mb-2">
+                    {{
+                        L(
+                            "The first rule whose prefix matches the device IP wins. Empty cells fall back to the defaults below.",
+                            "กฎแรกที่ prefix ตรงกับ IP ของอุปกรณ์จะถูกใช้ ช่องที่เว้นว่างจะใช้ค่าเริ่มต้นด้านล่าง"
+                        )
+                    }}
+                </p>
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-2">
+                        <thead>
+                            <tr>
+                                <th>{{ L("IP prefix", "IP prefix") }}</th>
+                                <th>{{ L("Group", "กลุ่ม") }}</th>
+                                <th>{{ L("Tags (comma)", "แท็ก (คั่นด้วย ,)") }}</th>
+                                <th>{{ L("Types", "ชนิด") }}</th>
+                                <th>{{ L("SNMP community", "SNMP community") }}</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr v-for="(r, i) in cfg.rules" :key="i">
+                                <td><input v-model.trim="r.prefix" class="form-control form-control-sm" placeholder="192.168.200." /></td>
+                                <td><input v-model.trim="r.group" class="form-control form-control-sm" :placeholder="L('(default)', '(ค่าเริ่มต้น)')" /></td>
+                                <td><input v-model.trim="r.tags" class="form-control form-control-sm" placeholder="switch,access" /></td>
+                                <td>
+                                    <select v-model="r.types" class="form-select form-select-sm">
+                                        <option value="">{{ L("(default)", "(ค่าเริ่มต้น)") }}</option>
+                                        <option value="ping">Ping</option>
+                                        <option value="snmp">SNMP</option>
+                                        <option value="ping,snmp">Ping + SNMP</option>
+                                    </select>
+                                </td>
+                                <td><input v-model="r.community" type="password" autocomplete="off" class="form-control form-control-sm" :placeholder="L('(default)', '(ค่าเริ่มต้น)')" /></td>
+                                <td>
+                                    <button type="button" class="btn btn-sm btn-outline-secondary" :aria-label="L('Remove rule', 'ลบกฎ')" @click="cfg.rules.splice(i, 1)">✕</button>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                <button type="button" class="btn btn-sm btn-outline-secondary" @click="cfg.rules.push({ prefix: '', group: '', tags: '', types: '', community: '' })">
+                    + {{ L("Add rule", "เพิ่มกฎ") }}
+                </button>
+                <div class="row g-2 mt-2">
+                    <div class="col-md-4">
+                        <label class="form-label small mb-1">{{ L("Default monitor types", "ชนิด monitor เริ่มต้น") }}</label>
+                        <select v-model="cfg.defaultTypes" class="form-select form-select-sm">
+                            <option value="ping">Ping</option>
+                            <option value="snmp">SNMP</option>
+                            <option value="ping,snmp">Ping + SNMP</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Group / tags / names -->
+            <div class="shadow-box big-padding mb-3">
+                <h4 class="mb-2">{{ L("Group, tags and names", "กลุ่ม แท็ก และชื่อ") }}</h4>
+                <div class="row g-2">
+                    <div class="col-md-4">
+                        <label class="form-label small mb-1">{{ L("Group by (when no rule gives a group)", "จัดกลุ่มตาม (เมื่อกฎไม่ได้กำหนดกลุ่ม)") }}</label>
+                        <select v-model="cfg.groupBy" class="form-select form-select-sm">
+                            <option value="none">{{ L("No group", "ไม่จัดกลุ่ม") }}</option>
+                            <option value="hostgroups">hostgroups</option>
+                            <option value="name_prefix">{{ L("Name prefix (before - or _)", "ส่วนหน้าชื่อ (ก่อน - หรือ _)") }}</option>
+                            <option value="ip_prefix">{{ L("First 3 IP octets", "3 ชุดแรกของ IP") }}</option>
+                            <option value="fixed">{{ L("One fixed group", "กลุ่มเดียวตายตัว") }}</option>
+                        </select>
+                    </div>
+                    <div v-if="cfg.groupBy === 'fixed'" class="col-md-4">
+                        <label class="form-label small mb-1">{{ L("Group name (existing or new)", "ชื่อกลุ่ม (ที่มีอยู่หรือสร้างใหม่)") }}</label>
+                        <input v-model.trim="cfg.fixedGroup" class="form-control form-control-sm" list="bulk-add-groups" />
+                        <datalist id="bulk-add-groups">
+                            <option v-for="g in existingGroupNames" :key="g" :value="g"></option>
+                        </datalist>
+                    </div>
+                    <div v-else-if="cfg.groupBy !== 'none'" class="col-md-4">
+                        <label class="form-label small mb-1">{{ L("Group name format", "รูปแบบชื่อกลุ่ม") }}</label>
+                        <input v-model.trim="cfg.groupFormat" class="form-control form-control-sm mono" placeholder="{group}" />
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small mb-1">{{ L("Tag colour (new tags)", "สีแท็ก (แท็กที่สร้างใหม่)") }}</label>
+                        <input v-model="cfg.tagColor" type="color" class="form-control form-control-color" />
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small mb-1">{{ L("Tags for every device", "แท็กที่ติดให้ทุกอุปกรณ์") }}</label>
+                        <input v-model.trim="cfg.tagFormats" class="form-control form-control-sm mono" placeholder="{hostgroups},{name_prefix}" />
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small mb-1">{{ L("Name format", "รูปแบบชื่อ") }}</label>
+                        <input v-model.trim="cfg.nameFormat" class="form-control form-control-sm mono" placeholder="{name} ({ip})" />
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label small mb-1">{{ L("Description format", "รูปแบบคำอธิบาย") }}</label>
+                        <input v-model.trim="cfg.descFormat" class="form-control form-control-sm mono" placeholder="{alias} | group: {hostgroups}" />
+                        <div class="form-text">
+                            {{ L("Variables", "ตัวแปร") }}: {name} {ip} {alias} {hostgroups} {name_prefix} {ip_prefix} {type} {TYPE}
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Presets -->
+            <div class="shadow-box big-padding mb-3">
+                <h4 class="mb-2">{{ L("Monitor presets", "พรีเซ็ต monitor") }}</h4>
+                <div class="row g-4">
+                    <div class="col-lg-6">
+                        <h5>Ping</h5>
+                        <div class="row g-2">
+                            <div v-for="f in commonFields" :key="'p' + f.key" class="col-6">
+                                <label class="form-label small mb-1">{{ L(f.en, f.th) }}</label>
+                                <input v-model.number="cfg.ping[f.key]" type="number" min="0" class="form-control form-control-sm" />
+                            </div>
+                            <div v-for="f in pingFields" :key="'pp' + f.key" class="col-6">
+                                <label class="form-label small mb-1">{{ L(f.en, f.th) }}</label>
+                                <input v-model.number="cfg.ping[f.key]" type="number" min="0" class="form-control form-control-sm" />
+                            </div>
+                            <div class="col-6 d-flex align-items-end">
+                                <label class="form-check mb-1">
+                                    <input v-model="cfg.ping.ping_numeric" type="checkbox" class="form-check-input" />
+                                    <span class="form-check-label">{{ L("Numeric output", "Numeric Output") }}</span>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-lg-6">
+                        <h5>SNMP</h5>
+                        <div class="row g-2">
+                            <div v-for="f in commonFields" :key="'s' + f.key" class="col-6">
+                                <label class="form-label small mb-1">{{ L(f.en, f.th) }}</label>
+                                <input v-model.number="cfg.snmp[f.key]" type="number" min="0" class="form-control form-control-sm" />
+                            </div>
+                            <div class="col-6">
+                                <label class="form-label small mb-1">{{ L("Port", "พอร์ต") }}</label>
+                                <input v-model.number="cfg.snmp.port" type="number" min="1" max="65535" class="form-control form-control-sm" />
+                            </div>
+                            <div class="col-6">
+                                <label class="form-label small mb-1">{{ L("Community string", "Community string") }}</label>
+                                <input v-model="cfg.snmp.community" type="password" autocomplete="off" class="form-control form-control-sm" />
+                            </div>
+                            <div class="col-6">
+                                <label class="form-label small mb-1">{{ L("SNMP version", "SNMP version") }}</label>
+                                <select v-model="cfg.snmp.version" class="form-select form-select-sm">
+                                    <option value="1">1</option>
+                                    <option value="2c">2c</option>
+                                </select>
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label small mb-1">OID</label>
+                                <input v-model.trim="cfg.snmp.oid" class="form-control form-control-sm mono" />
+                            </div>
+                            <div class="col-4">
+                                <label class="form-label small mb-1">JSON path</label>
+                                <input v-model.trim="cfg.snmp.jsonPath" class="form-control form-control-sm mono" />
+                            </div>
+                            <div class="col-4">
+                                <label class="form-label small mb-1">{{ L("Condition", "Condition") }}</label>
+                                <select v-model="cfg.snmp.operator" class="form-select form-select-sm">
+                                    <option v-for="o in operators" :key="o" :value="o">{{ o }}</option>
+                                </select>
+                            </div>
+                            <div class="col-4">
+                                <label class="form-label small mb-1">{{ L("Expected value", "ค่าที่คาดหวัง") }}</label>
+                                <input v-model="cfg.snmp.expected" class="form-control form-control-sm mono" />
+                            </div>
+                        </div>
+                        <div class="form-text">{{ L("SNMP v3 is not supported here; use the single form for it.", "ไม่รองรับ SNMP v3 ในโหมดนี้ ให้ใช้ฟอร์มทีละตัว") }}</div>
+                    </div>
+                </div>
+                <p class="text-secondary small mt-2 mb-0">
+                    {{ L("The SNMP community string is never saved in the browser; the other settings are remembered.", "SNMP community string จะไม่ถูกบันทึกไว้ในเบราว์เซอร์ ส่วนค่าอื่นจะถูกจำไว้") }}
+                </p>
+            </div>
+
+            <!-- Notifications -->
+            <div class="shadow-box big-padding mb-3">
+                <h4 class="mb-2">{{ L("Notifications", "การแจ้งเตือน") }}</h4>
+                <div v-if="notificationList.length === 0" class="text-secondary small">{{ L("No notification configured.", "ยังไม่มีการแจ้งเตือน") }}</div>
+                <label v-for="n in notificationList" :key="n.id" class="form-check">
+                    <input v-model="notificationIds" type="checkbox" class="form-check-input" :value="n.id" />
+                    <span class="form-check-label">{{ n.name }}</span>
+                </label>
+            </div>
+
+            <div v-if="error" class="alert alert-danger" role="alert">{{ error }}</div>
+            <button type="button" class="btn btn-primary" :disabled="parsed.hosts.length === 0" @click="makePlan">
+                {{ L("Check the list (dry-run)", "ตรวจสอบรายการ (dry-run)") }}
+            </button>
+        </template>
+
+        <!-- ===================== STEP 2: preview ===================== -->
+        <template v-else-if="step === 'preview'">
+            <div class="shadow-box big-padding mb-3">
+                <h4 class="mb-2">{{ L("Preview", "ตัวอย่างก่อนเพิ่ม") }}</h4>
+                <div class="d-flex flex-wrap gap-2 mb-3">
+                    <span class="badge bg-primary fs-6">{{ L("To add", "จะเพิ่ม") }}: {{ toAdd.length }}</span>
+                    <span class="badge bg-secondary fs-6">{{ L("Already exist (skipped)", "มีอยู่แล้ว (ข้าม)") }}: {{ existingCount }}</span>
+                    <span v-if="plan.dupSkipped" class="badge bg-secondary fs-6">{{ L("Duplicate lines", "บรรทัดซ้ำ") }}: {{ plan.dupSkipped }}</span>
+                    <span v-if="parsed.errors.length" class="badge bg-danger fs-6">{{ L("Invalid", "ไม่ถูกต้อง") }}: {{ parsed.errors.length }}</span>
+                    <span v-if="newGroups.length" class="badge bg-info text-dark fs-6">{{ L("New groups", "กลุ่มใหม่") }}: {{ newGroups.join(", ") }}</span>
+                    <span v-if="newTags.length" class="badge bg-info text-dark fs-6">{{ L("New tags", "แท็กใหม่") }}: {{ newTags.length }}</span>
+                </div>
+                <div v-if="plan.dupReplaced.length" class="alert alert-warning py-2 small">
+                    {{ L("Same IP twice with different data: the later line is used.", "IP ซ้ำแต่ข้อมูลต่างกัน: ใช้บรรทัดหลัง") }}
+                    <div v-for="(d, i) in plan.dupReplaced.slice(0, 5)" :key="i">{{ d }}</div>
+                </div>
+                <div class="table-responsive preview-wrap">
+                    <table class="table table-sm table-hover align-middle mb-0">
+                        <thead>
+                            <tr>
+                                <th>#</th>
+                                <th>{{ L("Result", "ผล") }}</th>
+                                <th>{{ L("Name", "ชื่อ") }}</th>
+                                <th>IP</th>
+                                <th>{{ L("Type", "ชนิด") }}</th>
+                                <th>{{ L("Group", "กลุ่ม") }}</th>
+                                <th>{{ L("Tags", "แท็ก") }}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr v-for="(it, i) in plan.items" :key="it.key" :class="{ 'text-secondary': it.status !== 'new' }">
+                                <td>{{ i + 1 }}</td>
+                                <td>
+                                    <span class="badge" :class="it.status === 'new' ? 'bg-primary' : 'bg-secondary'">
+                                        {{ it.status === "new" ? L("ADD", "เพิ่ม") : L("SKIP", "ข้าม") }}
+                                    </span>
+                                </td>
+                                <td>{{ it.name }}</td>
+                                <td class="mono">{{ it.host.ip }}</td>
+                                <td>{{ it.type.toUpperCase() }}</td>
+                                <td>{{ it.group || "—" }}</td>
+                                <td>{{ it.tags.join(", ") || "—" }}</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+                <button type="button" class="btn btn-outline-secondary" @click="step = 'form'">← {{ L("Back", "กลับไปแก้") }}</button>
+                <button type="button" class="btn btn-primary" :disabled="toAdd.length === 0" @click="run">
+                    {{ L("Add", "เพิ่ม") }} {{ toAdd.length }} {{ L("monitors", "มอนิเตอร์") }}
+                </button>
+            </div>
+        </template>
+
+        <!-- ===================== STEP 3: running / done ===================== -->
+        <template v-else>
+            <div class="shadow-box big-padding mb-3">
+                <h4 class="mb-2">{{ step === "running" ? L("Adding…", "กำลังเพิ่ม…") : L("Finished", "เสร็จสิ้น") }}</h4>
+                <div class="progress mb-2" role="progressbar" :aria-valuenow="done" aria-valuemin="0" :aria-valuemax="toAdd.length">
+                    <div class="progress-bar" :style="{ width: (toAdd.length ? (done / toAdd.length) * 100 : 0) + '%' }">{{ done }} / {{ toAdd.length }}</div>
+                </div>
+                <p v-if="step === 'running'" class="text-secondary small mb-2">{{ current }}</p>
+                <p class="mb-2">
+                    <span class="text-primary">{{ L("Added", "เพิ่มแล้ว") }}: {{ saved }}</span>
+                    ·
+                    <span :class="failed ? 'text-danger' : 'text-secondary'">{{ L("Failed", "ล้มเหลว") }}: {{ failed }}</span>
+                    <span v-if="stopped"> · {{ L("Stopped by you", "หยุดโดยผู้ใช้") }}</span>
+                </p>
+                <ul v-if="failures.length" class="small text-danger ps-3">
+                    <li v-for="(f, i) in failures.slice(0, 30)" :key="i">{{ f.name }} ({{ f.ip }}, {{ f.type }}): {{ f.detail }}</li>
+                    <li v-if="failures.length > 30">… +{{ failures.length - 30 }}</li>
+                </ul>
+                <div class="d-flex flex-wrap gap-2">
+                    <button v-if="step === 'running'" type="button" class="btn btn-outline-danger" :disabled="stopRequested" @click="stopRequested = true">
+                        {{ L("Stop after the current one", "หยุดหลังตัวที่กำลังทำ") }}
+                    </button>
+                    <template v-else>
+                        <router-link to="/network" class="btn btn-primary">{{ L("Open the network dashboard", "ไปที่แดชบอร์ดเครือข่าย") }}</router-link>
+                        <button type="button" class="btn btn-outline-secondary" @click="downloadResult">{{ L("Download result (CSV)", "ดาวน์โหลดผล (CSV)") }}</button>
+                        <button v-if="failed || stopped" type="button" class="btn btn-outline-secondary" @click="makePlan">
+                            {{ L("Re-check (retry the rest)", "ตรวจใหม่ (ลองส่วนที่เหลือ)") }}
+                        </button>
+                        <button type="button" class="btn btn-outline-secondary" @click="reset">{{ L("New batch", "ชุดใหม่") }}</button>
+                    </template>
+                </div>
+                <p v-if="step === 'done' && (failed || stopped)" class="text-secondary small mt-2 mb-0">
+                    {{ L("Devices that were already created are skipped when you re-check, so nothing is duplicated.", "อุปกรณ์ที่สร้างไปแล้วจะถูกข้ามตอนตรวจใหม่ จึงไม่เกิดรายการซ้ำ") }}
+                </p>
+            </div>
+        </template>
+    </div>
+</template>
+
+<script>
+import { MIN_INTERVAL_SECOND } from "../util.ts";
+import { timeDurationFormatter } from "../util-frontend";
+
+const STORE_KEY = "networkBulkAddSettings";
+const SOCKET_TIMEOUT_MS = 60000;
+const MAX_HOSTS = 2000;
+const MAX_RANGE = 1024;
+
+// <pure>
+const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+
+/**
+ * @param {string} s text
+ * @returns {boolean} true for a valid dotted IPv4
+ */
+function validIp(s) {
+    const m = IPV4.exec(s);
+    return !!m && m.slice(1).every((x) => Number(x) <= 255);
+}
+
+/**
+ * @param {string} s text
+ * @returns {boolean} true for a valid IPv4 or a plausible host name
+ */
+function validHost(s) {
+    if (/^[\d.]+$/.test(s)) {
+        return validIp(s);
+    }
+    return /^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$/.test(s);
+}
+
+/**
+ * Nagios "define host { ... }" blocks (same rules as main.py parse_cfg).
+ * @param {string} text file text
+ * @returns {{hosts: object[], errors: object[]}} hosts + errors
+ */
+function parseCfgText(text) {
+    const hosts = [];
+    const errors = [];
+    const re = /define\s+host\s*\{([\s\S]*?)\}/gi;
+    let m;
+    let n = 0;
+    while ((m = re.exec(text))) {
+        n++;
+        const d = {};
+        for (const raw of m[1].split(/\r?\n/)) {
+            const line = raw.split(";")[0].trim();
+            if (!line) {
+                continue;
+            }
+            const mm = /^(\S+)\s+(.*)$/.exec(line);
+            if (mm) {
+                d[mm[1].toLowerCase()] = mm[2].trim();
+            }
+        }
+        if (!d.host_name || !d.address) {
+            errors.push({ code: "missing", line: n, text: (d.host_name || d.address || "").slice(0, 60) });
+        } else if (!validHost(d.address)) {
+            errors.push({ code: "badaddr", line: n, text: d.address });
+        } else {
+            hosts.push({ name: d.host_name, ip: d.address, alias: d.alias || "", hostgroups: d.hostgroups || "" });
+        }
+    }
+    return { hosts, errors };
+}
+
+/**
+ * One device per line: "IP", "name IP", "name,IP,alias,hostgroups" (tab / comma / spaces) or an IP range.
+ * @param {string} text list text
+ * @returns {{hosts: object[], errors: object[]}} hosts + errors
+ */
+function parseLines(text) {
+    const hosts = [];
+    const errors = [];
+    text.split(/\r?\n/).forEach((raw, i) => {
+        const line = raw.trim();
+        if (!line || line.startsWith("#") || line.startsWith(";")) {
+            return;
+        }
+        const range = /^(\d{1,3}\.\d{1,3}\.\d{1,3}\.)(\d{1,3})\s*-\s*(\d{1,3})$/.exec(line);
+        if (range) {
+            const a = Number(range[2]);
+            const b = Number(range[3]);
+            if (!validIp(range[1] + "0") || a > b || b > 255 || b - a + 1 > MAX_RANGE) {
+                errors.push({ code: "range", line: i + 1, text: line });
+                return;
+            }
+            for (let k = a; k <= b; k++) {
+                hosts.push({ name: range[1] + k, ip: range[1] + k, alias: "", hostgroups: "" });
+            }
+            return;
+        }
+        const cols = (/[\t,]/.test(line) ? line.split(/\t|,/) : line.split(/\s+/)).map((s) => s.trim());
+        const idx = cols.findIndex(validIp);
+        if (idx < 0 && cols.some((c) => /^(ip|ip_?address|address|host_?name|hostname|name)$/i.test(c))) {
+            return; // header row
+        }
+        let address;
+        let others;
+        if (idx >= 0) {
+            address = cols[idx];
+            others = cols.filter((_, j) => j !== idx);
+        } else if (cols.length === 1) {
+            address = cols[0];
+            others = [];
+        } else {
+            address = cols[1];
+            others = [ cols[0], ...cols.slice(2) ];
+        }
+        if (!validHost(address)) {
+            errors.push({ code: "badaddr", line: i + 1, text: address });
+            return;
+        }
+        hosts.push({ name: others[0] || address, ip: address, alias: others[1] || "", hostgroups: others[2] || "" });
+    });
+    return { hosts, errors };
+}
+
+/**
+ * @param {string} text input text
+ * @returns {{hosts: object[], errors: object[]}} parsed devices and invalid lines
+ */
+function parseHosts(text) {
+    const src = String(text || "").replace(/^\uFEFF/, "");
+    return /define\s+host\s*\{/i.test(src) ? parseCfgText(src) : parseLines(src);
+}
+
+/**
+ * '192.168.200' -> '192.168.200.' (same as main.py normalize_prefix)
+ * @param {string} p prefix
+ * @returns {string} normalised prefix
+ */
+function normPrefix(p) {
+    p = String(p || "").trim();
+    return p && !p.endsWith(".") && p.split(".").length - 1 < 3 ? p + "." : p;
+}
+
+/**
+ * Replace {key} with vars[key]; unknown keys stay untouched.
+ * @param {string} tpl template
+ * @param {object} vars variables
+ * @returns {string} text
+ */
+function fill(tpl, vars) {
+    return String(tpl || "").replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k] ?? "") : m));
+}
+
+/**
+ * @param {string} str "ping,snmp"
+ * @returns {string[]} known types, unique, in order
+ */
+function parseTypes(str) {
+    const out = [];
+    for (const x of String(str || "").split(",")) {
+        const t = x.trim().toLowerCase();
+        if ((t === "ping" || t === "snmp") && !out.includes(t)) {
+            out.push(t);
+        }
+    }
+    return out;
+}
+
+/**
+ * @param {string} ip address
+ * @returns {number} sortable number (host names last)
+ */
+function ipKey(ip) {
+    const m = IPV4.exec(ip);
+    return m ? ((+m[1] * 256 + +m[2]) * 256 + +m[3]) * 256 + +m[4] : Number.MAX_SAFE_INTEGER;
+}
+
+/**
+ * Turn the devices + settings into the list of monitors to create (same rules as main.py:
+ * prefix rule > group-by, prefix tags + tag formats, name/description formats, Ping/SNMP per prefix).
+ * @param {object[]} hosts parsed devices
+ * @param {object} cfg settings
+ * @param {Set<string>} existing "ip|type" of monitors that already exist (lower case)
+ * @returns {{items: object[], dupSkipped: number, dupReplaced: string[]}} plan
+ */
+function buildItems(hosts, cfg, existing) {
+    const byIp = new Map();
+    let dupSkipped = 0;
+    const dupReplaced = [];
+    for (const h of hosts) {
+        const k = h.ip.toLowerCase();
+        const o = byIp.get(k);
+        if (o) {
+            if (o.name === h.name && o.alias === h.alias && o.hostgroups === h.hostgroups) {
+                dupSkipped++;
+            } else {
+                dupReplaced.push(`${o.name} → ${h.name} (${h.ip})`);
+            }
+        }
+        byIp.set(k, h);
+    }
+    const list = [ ...byIp.values() ].sort((a, b) => ipKey(a.ip) - ipKey(b.ip) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+    const rules = (cfg.rules || []).map((r) => ({ ...r, p: normPrefix(r.prefix) })).filter((r) => r.p);
+    const defaultTypes = parseTypes(cfg.defaultTypes);
+    const formats = String(cfg.tagFormats || "").split(",").map((s) => s.trim()).filter(Boolean);
+    const items = [];
+
+    for (const h of list) {
+        const rule = rules.find((r) => h.ip.startsWith(r.p)) || null;
+        const types = (rule && parseTypes(rule.types).length ? parseTypes(rule.types) : defaultTypes);
+        const useTypes = types.length ? types : [ "ping" ];
+        const v = {
+            name: h.name,
+            ip: h.ip,
+            alias: h.alias,
+            hostgroups: h.hostgroups,
+            name_prefix: h.name === h.ip ? "" : h.name.split(/[-_]/)[0], // IP-only lines have no name prefix
+            ip_prefix: h.ip.split(".").slice(0, 3).join("."),
+        };
+
+        let group = rule && String(rule.group || "").trim() ? String(rule.group).trim() : null;
+        if (!group) {
+            if (cfg.groupBy === "fixed") {
+                group = String(cfg.fixedGroup || "").trim() || null;
+            } else if (cfg.groupBy && cfg.groupBy !== "none") {
+                const key = v[cfg.groupBy];
+                group = key ? fill(cfg.groupFormat || "{group}", { ...v, group: key }).trim() || null : null;
+            }
+        }
+
+        const tags = [];
+        const addTag = (t) => {
+            t = String(t).trim();
+            if (t && !tags.includes(t)) {
+                tags.push(t);
+            }
+        };
+        if (rule) {
+            String(rule.tags || "").split(",").forEach(addTag);
+        }
+        for (const f of formats) {
+            fill(f, v).split(",").forEach(addTag);
+        }
+
+        for (const type of useTypes) {
+            let tpl = cfg.nameFormat || "{name} ({ip})";
+            if (useTypes.length > 1 && !/\{type\}|\{TYPE\}/.test(tpl)) {
+                tpl += " [{TYPE}]";
+            }
+            const tv = { ...v, type, TYPE: type.toUpperCase() };
+            let name = fill(tpl, tv);
+            if (h.name === h.ip) {
+                name = name.split(`${h.ip} (${h.ip})`).join(h.ip);
+            }
+            const key = `${h.ip.toLowerCase()}|${type}`;
+            items.push({
+                key,
+                host: h,
+                type,
+                name: name.trim() || h.ip,
+                description: fill(cfg.descFormat, tv).trim().replace(/^\|\s*/, ""), // no dangling "| " when the alias is empty
+                group,
+                tags,
+                community: rule && rule.community ? rule.community : "",
+                status: existing.has(key) ? "exists" : "new",
+            });
+        }
+    }
+    return { items, dupSkipped, dupReplaced };
+}
+
+/**
+ * @param {*} v value
+ * @returns {string} one CSV cell (quoted; spreadsheet formulas neutralised)
+ */
+function csvCell(v) {
+    let s = v == null ? "" : String(v);
+    if (/^[=+\-@\t\r]/.test(s)) {
+        s = "'" + s;
+    }
+    return /[",\r\n]/.test(s) ? "\"" + s.replace(/"/g, "\"\"") + "\"" : s;
+}
+// </pure>
+
+/**
+ * Default settings (taken from the .env of main.py).
+ * @returns {object} settings
+ */
+function defaultCfg() {
+    return {
+        defaultTypes: "ping",
+        rules: [ { prefix: "192.168.200.", group: "Switch", tags: "switch", types: "ping", community: "" } ],
+        groupBy: "hostgroups",
+        fixedGroup: "",
+        groupFormat: "{group}",
+        tagFormats: "{hostgroups},{name_prefix}",
+        tagColor: "#ba68c8",
+        nameFormat: "{name} ({ip})",
+        descFormat: "{alias} | group: {hostgroups}",
+        ping: { interval: 60, maxretries: 3, retryInterval: 60, resendInterval: 2, timeout: 48, ping_count: 1, ping_numeric: true, packetSize: 56, ping_per_request_timeout: 2 },
+        snmp: { interval: 60, maxretries: 3, retryInterval: 60, resendInterval: 2, timeout: 5, port: 161, community: "public", oid: "1.3.6.1.4.1.9.6.1.101", version: "2c", jsonPath: "$", operator: "==", expected: "" },
+    };
+}
+
+export default {
+    props: {
+        /** The same defaults EditMonitor uses for a new monitor (so the payload has exactly the same shape) */
+        baseMonitor: { type: Object, required: true },
+    },
+
+    data() {
+        const notificationIds = (this.$root.notificationList || []).filter((n) => n.isDefault === true).map((n) => n.id);
+        return {
+            step: "form",
+            text: "",
+            cfg: this.loadCfg(),
+            notificationIds,
+            allTags: [],
+            error: "",
+            plan: { items: [], dupSkipped: 0, dupReplaced: [] },
+            done: 0,
+            saved: 0,
+            failed: 0,
+            failures: [],
+            results: [],
+            current: "",
+            stopRequested: false,
+            stopped: false,
+            gone: false,
+            operators: [ "==", "!=", "<", "<=", ">", ">=", "contains" ],
+            commonFields: [
+                { key: "interval", en: "Interval (s)", th: "ช่วงเวลาทดสอบ (วินาที)" },
+                { key: "maxretries", en: "Retries", th: "จำนวนครั้งที่ลองใหม่" },
+                { key: "retryInterval", en: "Retry interval (s)", th: "ระยะห่างทดสอบใหม่ (วินาที)" },
+                { key: "resendInterval", en: "Resend every X failures (0 = off)", th: "แจ้งซ้ำทุก X ครั้ง (0 = ปิด)" },
+                { key: "timeout", en: "Timeout (s)", th: "Timeout (วินาที)" },
+            ],
+            pingFields: [
+                { key: "ping_count", en: "Max packets", th: "จำนวน packet สูงสุด" },
+                { key: "packetSize", en: "Packet size (bytes)", th: "ขนาด packet (bytes)" },
+                { key: "ping_per_request_timeout", en: "Per-ping timeout (s)", th: "Per-Ping Timeout (วินาที)" },
+            ],
+        };
+    },
+
+    computed: {
+        parsed() {
+            return parseHosts(this.text);
+        },
+
+        notificationList() {
+            return this.$root.notificationList || [];
+        },
+
+        existingGroupNames() {
+            return Object.values(this.$root.monitorList || {})
+                .filter((m) => m && m.type === "group")
+                .map((m) => m.name);
+        },
+
+        toAdd() {
+            return this.plan.items.filter((i) => i.status === "new");
+        },
+
+        existingCount() {
+            return this.plan.items.filter((i) => i.status !== "new").length;
+        },
+
+        newGroups() {
+            const have = new Set(this.existingGroupNames);
+            return [ ...new Set(this.toAdd.map((i) => i.group).filter((g) => g && !have.has(g))) ];
+        },
+
+        newTags() {
+            const have = new Set(this.allTags.map((t) => t.name));
+            return [ ...new Set(this.toAdd.flatMap((i) => i.tags).filter((t) => !have.has(t))) ];
+        },
+    },
+
+    watch: {
+        cfg: {
+            deep: true,
+            handler() {
+                this.saveCfg();
+            },
+        },
+    },
+
+    mounted() {
+        this.call("getTags")
+            .then((res) => (this.allTags = res.tags || []))
+            .catch(() => {
+                // tags are re-read when the plan is built
+            });
+        window.addEventListener("beforeunload", this.warnUnload);
+    },
+
+    beforeUnmount() {
+        this.gone = true;
+        this.stopRequested = true;
+        window.removeEventListener("beforeunload", this.warnUnload);
+    },
+
+    methods: {
+        L(en, th) {
+            return String(this.$i18n?.locale || "en").toLowerCase().startsWith("th") ? th : en;
+        },
+
+        warnUnload(event) {
+            if (this.step === "running") {
+                event.preventDefault();
+                event.returnValue = "";
+            }
+        },
+
+        /**
+         * Socket request with timeout.
+         * @param {string} event socket event
+         * @param {...any} args arguments
+         * @returns {Promise<object>} server response (ok = true)
+         */
+        call(event, ...args) {
+            return new Promise((resolve, reject) => {
+                this.$root.getSocket().timeout(SOCKET_TIMEOUT_MS).emit(event, ...args, (err, res) => {
+                    if (err) {
+                        reject(new Error(this.L("No reply from the server (it may still have been created: re-check)", "เซิร์ฟเวอร์ไม่ตอบ (อาจสร้างไปแล้ว ให้ตรวจใหม่)")));
+                    } else if (!res?.ok) {
+                        reject(new Error(res?.msg || "error"));
+                    } else {
+                        resolve(res);
+                    }
+                });
+            });
+        },
+
+        loadCfg() {
+            const d = defaultCfg();
+            try {
+                const s = JSON.parse(localStorage.getItem(STORE_KEY) || "null");
+                if (!s || typeof s !== "object") {
+                    return d;
+                }
+                for (const k of [ "defaultTypes", "groupBy", "fixedGroup", "groupFormat", "tagFormats", "tagColor", "nameFormat", "descFormat" ]) {
+                    if (typeof s[k] === "string") {
+                        d[k] = s[k];
+                    }
+                }
+                Object.assign(d.ping, s.ping || {});
+                Object.assign(d.snmp, s.snmp || {}, { community: d.snmp.community });
+                if (Array.isArray(s.rules)) {
+                    d.rules = s.rules.map((r) => ({
+                        prefix: String(r.prefix || ""),
+                        group: String(r.group || ""),
+                        tags: String(r.tags || ""),
+                        types: String(r.types || ""),
+                        community: "",
+                    }));
+                }
+            } catch {
+                // unreadable / unavailable storage: use the defaults
+            }
+            return d;
+        },
+
+        /** Remember the settings (never the SNMP community strings) */
+        saveCfg() {
+            try {
+                const s = JSON.parse(JSON.stringify(this.cfg));
+                s.snmp.community = "";
+                s.rules.forEach((r) => (r.community = ""));
+                localStorage.setItem(STORE_KEY, JSON.stringify(s));
+            } catch {
+                // storage unavailable / full: settings just are not remembered
+            }
+        },
+
+        async onFile(e) {
+            const file = e.target.files && e.target.files[0];
+            e.target.value = "";
+            if (!file) {
+                return;
+            }
+            if (file.size > 5 * 1024 * 1024) {
+                this.error = this.L("File is larger than 5 MB.", "ไฟล์ใหญ่กว่า 5 MB");
+                return;
+            }
+            this.error = "";
+            this.text = await file.text();
+        },
+
+        insertExample() {
+            this.text = "define host {\n    host_name   SW-FL1-01\n    alias       Floor 1 IDF\n    address     192.168.200.11\n    hostgroups  switches\n}\n\n"
+                + "SW-FL1-02,192.168.200.12,Floor 1 IDF 2,switches\n192.168.200.20-22\n";
+        },
+
+        errorText(e) {
+            const where = e.line ? `${this.L("line", "บรรทัด")} ${e.line}: ` : "";
+            if (e.code === "missing") {
+                return `${where}${this.L("define host without host_name / address", "define host ที่ไม่มี host_name / address")} ${e.text}`;
+            }
+            if (e.code === "range") {
+                return `${where}${this.L("invalid IP range", "ช่วง IP ไม่ถูกต้อง")} ${e.text}`;
+            }
+            return `${where}${this.L("invalid IP / host name", "IP / ชื่อโฮสต์ไม่ถูกต้อง")} ${e.text}`;
+        },
+
+        /** Validate the presets of the types that are actually used (same rules as the single form) */
+        presetError(types) {
+            const min = MIN_INTERVAL_SECOND;
+            for (const t of types) {
+                const p = this.cfg[t];
+                const label = t.toUpperCase();
+                const num = (v) => Number.isFinite(v);
+                if (![ p.interval, p.retryInterval, p.maxretries, p.resendInterval, p.timeout ].every(num)) {
+                    return `${label}: ${this.L("fill in every number", "กรอกตัวเลขให้ครบ")}`;
+                }
+                if (p.interval < min || p.retryInterval < min) {
+                    return `${label}: ${this.L("interval must be at least", "ช่วงเวลาทดสอบต้องไม่น้อยกว่า")} ${min}`;
+                }
+                if (t === "ping") {
+                    if (![ p.ping_count, p.packetSize, p.ping_per_request_timeout ].every(num)) {
+                        return `${label}: ${this.L("fill in every number", "กรอกตัวเลขให้ครบ")}`;
+                    }
+                    if (p.timeout < p.ping_per_request_timeout) {
+                        return `${label}: ${this.L("global timeout is below the per-ping timeout", "Global Timeout น้อยกว่า Per-Ping Timeout")}`;
+                    }
+                    const worst = Math.min(p.timeout, p.ping_count * p.ping_per_request_timeout);
+                    const need = Math.max(min, Math.ceil(worst * 1.1));
+                    if (p.interval < need) {
+                        return `${label}: ${this.L("interval must be at least", "ช่วงเวลาทดสอบต้องไม่น้อยกว่า")} ${need}`;
+                    }
+                } else {
+                    if (!Number.isInteger(p.port) || p.port < 1 || p.port > 65535) {
+                        return `${label}: ${this.L("invalid port", "พอร์ตไม่ถูกต้อง")}`;
+                    }
+                    if (!String(p.oid || "").trim()) {
+                        return `${label}: OID ${this.L("is required", "ห้ามว่าง")}`;
+                    }
+                }
+            }
+            return "";
+        },
+
+        /** Build the dry-run plan (nothing is changed on the server) */
+        async makePlan() {
+            this.error = "";
+            if (this.parsed.hosts.length > MAX_HOSTS) {
+                this.error = this.L(`At most ${MAX_HOSTS} devices per batch.`, `เพิ่มได้ครั้งละไม่เกิน ${MAX_HOSTS} อุปกรณ์`);
+                this.step = "form";
+                return;
+            }
+            try {
+                const res = await this.call("getTags");
+                this.allTags = res.tags || [];
+            } catch {
+                // keep the tags we already have
+            }
+            const existing = new Set();
+            for (const m of Object.values(this.$root.monitorList || {})) {
+                if (m && m.hostname && (m.type === "ping" || m.type === "snmp")) {
+                    existing.add(`${String(m.hostname).trim().toLowerCase()}|${m.type}`);
+                }
+            }
+            const plan = buildItems(this.parsed.hosts, this.cfg, existing);
+            const used = [ ...new Set(plan.items.filter((i) => i.status === "new").map((i) => i.type)) ];
+            const err = this.presetError(used);
+            if (err) {
+                this.error = err;
+                this.step = "form";
+                return;
+            }
+            if (plan.items.length === 0) {
+                this.error = this.L("No valid device found in the text.", "ไม่พบอุปกรณ์ที่ใช้ได้ในข้อความ");
+                this.step = "form";
+                return;
+            }
+            this.plan = plan;
+            this.step = "preview";
+        },
+
+        buildPayload(it, groupIds) {
+            const t = it.type;
+            const P = this.cfg[t];
+            const p = JSON.parse(JSON.stringify(this.baseMonitor));
+            Object.assign(p, {
+                type: t,
+                name: it.name,
+                hostname: it.host.ip,
+                description: it.description,
+                parent: it.group ? groupIds[it.group] ?? null : null,
+                interval: P.interval,
+                retryInterval: P.retryInterval,
+                resendInterval: P.resendInterval,
+                maxretries: P.maxretries,
+                timeout: P.timeout,
+                notificationIDList: Object.fromEntries(this.notificationIds.map((id) => [ id, true ])),
+                conditions: [],
+            });
+            if (t === "ping") {
+                Object.assign(p, {
+                    ping_count: P.ping_count,
+                    ping_numeric: !!P.ping_numeric,
+                    packetSize: P.packetSize,
+                    ping_per_request_timeout: P.ping_per_request_timeout,
+                });
+            } else {
+                Object.assign(p, {
+                    port: P.port,
+                    radiusPassword: it.community || P.community,
+                    snmpOid: P.oid,
+                    snmpVersion: P.version,
+                    jsonPath: P.jsonPath || "$",
+                    jsonPathOperator: P.operator,
+                    expectedValue: P.expected,
+                });
+            }
+            if ("humanReadableInterval" in p) {
+                p.humanReadableInterval = timeDurationFormatter.secondsToHumanReadableFormat(p.interval);
+            }
+            return p;
+        },
+
+        /** Create the missing groups and tags once, only after the user confirmed */
+        async prepare() {
+            const groupIds = {};
+            for (const m of Object.values(this.$root.monitorList || {})) {
+                if (m && m.type === "group" && !(m.name in groupIds)) {
+                    groupIds[m.name] = m.id;
+                }
+            }
+            for (const name of this.newGroups) {
+                const res = await this.call("add", {
+                    type: "group",
+                    name,
+                    parent: null,
+                    interval: 60,
+                    retryInterval: 60,
+                    resendInterval: 0,
+                    maxretries: 0,
+                    accepted_statuscodes: [ "200-299" ],
+                    notificationIDList: {},
+                    conditions: [],
+                    kafkaProducerBrokers: [],
+                    kafkaProducerSaslOptions: { mechanism: "None" },
+                    rabbitmqNodes: [],
+                    active: true,
+                });
+                groupIds[name] = res.monitorID;
+            }
+            const tagIds = {};
+            for (const t of this.allTags) {
+                tagIds[t.name] = t.id;
+            }
+            for (const name of this.newTags) {
+                const res = await this.call("addTag", { name, color: this.cfg.tagColor });
+                tagIds[name] = res.tag.id;
+            }
+            return { groupIds, tagIds };
+        },
+
+        async run() {
+            if (this.step !== "preview" || this.toAdd.length === 0) {
+                return;
+            }
+            this.step = "running";
+            this.done = this.saved = this.failed = 0;
+            this.failures = [];
+            this.results = [];
+            this.stopRequested = false;
+            this.stopped = false;
+
+            let ids;
+            try {
+                ids = await this.prepare();
+            } catch (e) {
+                this.error = e.message;
+                this.step = "preview";
+                return;
+            }
+
+            const todo = this.toAdd.slice();
+            for (const it of todo) {
+                if (this.stopRequested || this.gone) {
+                    this.stopped = true;
+                    break;
+                }
+                this.current = `${it.name} (${it.host.ip})`;
+                let status = "ADDED";
+                let detail = "";
+                try {
+                    const res = await this.call("add", this.buildPayload(it, ids.groupIds));
+                    this.saved++;
+                    for (const tn of it.tags) {
+                        try {
+                            await this.call("addMonitorTag", ids.tagIds[tn], res.monitorID, "");
+                        } catch (te) {
+                            status = "ADDED-TAG-FAILED";
+                            detail = te.message;
+                        }
+                    }
+                } catch (e) {
+                    status = "FAILED";
+                    detail = e.message;
+                    this.failed++;
+                    this.failures.push({ name: it.name, ip: it.host.ip, type: it.type, detail });
+                }
+                this.results.push({ it, status, detail });
+                this.done++;
+            }
+            this.step = "done";
+        },
+
+        reset() {
+            this.step = "form";
+            this.text = "";
+            this.error = "";
+            this.plan = { items: [], dupSkipped: 0, dupReplaced: [] };
+        },
+
+        downloadResult() {
+            const rows = [ [ "Result", "Name", "IP", "Type", "Group", "Tags", "Detail" ] ];
+            for (const it of this.plan.items.filter((i) => i.status !== "new")) {
+                rows.push([ "SKIP (exists)", it.name, it.host.ip, it.type, it.group || "", it.tags.join(" | "), "" ]);
+            }
+            for (const r of this.results) {
+                rows.push([ r.status, r.it.name, r.it.host.ip, r.it.type, r.it.group || "", r.it.tags.join(" | "), r.detail ]);
+            }
+            const blob = new Blob([ "\uFEFF" + rows.map((r) => r.map(csvCell).join(",")).join("\r\n") ], { type: "text/csv;charset=utf-8" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = `bulk-add-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.csv`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        },
+    },
+};
+</script>
+
+<style scoped>
+.mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.preview-wrap {
+    max-height: 420px;
+    overflow: auto;
+}
+.preview-wrap thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background-color: inherit;
+}
+.preview-wrap table,
+.preview-wrap thead,
+.preview-wrap thead tr {
+    background-color: inherit;
+}
+</style>

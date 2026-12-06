@@ -2,7 +2,18 @@
     <transition name="slide-fade" appear>
         <div>
             <h1 class="mb-3">{{ pageName }}</h1>
-            <form @submit.prevent="submit">
+
+            <!-- Add page only: one device (the normal form) or many devices (import / list / IP range) -->
+            <div v-if="isAdd" class="btn-group mb-3" role="group">
+                <button type="button" class="btn btn-normal" :class="{ active: !bulkMode }" @click="addMode = 'single'">
+                    {{ isThai ? "เพิ่มทีละตัว" : "Add one" }}
+                </button>
+                <button type="button" class="btn btn-normal" :class="{ active: bulkMode }" @click="addMode = 'bulk'">
+                    {{ isThai ? "เพิ่มหลายตัว" : "Add many" }}
+                </button>
+            </div>
+
+            <form v-show="!bulkMode" @submit.prevent="submit">
                 <div class="shadow-box shadow-box-with-fixed-bottom-bar">
                     <div class="row">
                         <div class="col-md-6">
@@ -3263,6 +3274,8 @@
                 </div>
             </form>
 
+            <NetworkBulkAdd v-if="bulkMode" :base-monitor="bulkBaseMonitor" />
+
             <NotificationDialog ref="notificationDialog" @added="addedNotification" />
             <DockerHostDialog ref="dockerHostDialog" @added="addedDockerHost" />
             <ProxyDialog ref="proxyDialog" @added="addedProxy" />
@@ -3307,6 +3320,7 @@ import isFQDN from "validator/lib/isFQDN";
 import isIP from "validator/lib/isIP";
 import HiddenInput from "../components/HiddenInput.vue";
 import EditMonitorConditions from "../components/EditMonitorConditions.vue";
+import NetworkBulkAdd from "../components/NetworkBulkAdd.vue";
 
 const toast = useToast();
 
@@ -3403,6 +3417,7 @@ export default {
         TagsManager,
         VueMultiselect,
         EditMonitorConditions,
+        NetworkBulkAdd,
     },
 
     data() {
@@ -3440,6 +3455,8 @@ export default {
             pm2ProcessOptions: [],
             pm2ProcessLoading: false,
             pm2ProcessError: "",
+            // "single" = normal form, "bulk" = NetworkBulkAdd (e.g. /add?mode=bulk)
+            addMode: this.$route?.query?.mode === "bulk" ? "bulk" : "single",
         };
     },
 
@@ -3480,6 +3497,25 @@ export default {
 
         showDomainExpiryNotification() {
             return this.monitor.type in TYPES_WITH_DOMAIN_EXPIRY_SUPPORT_VIA_FIELD;
+        },
+
+        isThai() {
+            return String(this.$i18n?.locale || "en").toLowerCase().startsWith("th");
+        },
+
+        bulkMode() {
+            return this.isAdd && this.addMode === "bulk";
+        },
+
+        /** Same defaults init() uses for a new monitor: NetworkBulkAdd builds its payloads from it */
+        bulkBaseMonitor() {
+            return {
+                ...monitorDefaults,
+                ping_count: 3,
+                ping_numeric: true,
+                packetSize: 56,
+                ping_per_request_timeout: 2,
+            };
         },
 
         pageName() {

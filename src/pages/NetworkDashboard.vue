@@ -15,6 +15,9 @@
                     <font-awesome-icon icon="plus" />
                     {{ $t("Add New Monitor") }}
                 </router-link>
+                <router-link :to="{ path: '/add', query: { mode: 'bulk' } }" class="btn btn-primary ms-2">
+                    {{ L("Add many", "เพิ่มหลายตัว") }}
+                </router-link>
                 <button type="button" class="btn btn-primary ms-2" @click="openBulk(null)">
                     {{ L("Bulk settings", "ตั้งค่าแบบกลุ่ม") }}
                 </button>
