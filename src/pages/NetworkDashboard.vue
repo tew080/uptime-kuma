@@ -171,7 +171,7 @@
                     </svg>
                     <div class="d-flex justify-content-between small text-secondary">
                         <span>{{ trendStartLabel }}</span>
-                        <span>max {{ trend.max }}</span>
+                        <span>{{ L("max", "สูงสุด") }} {{ trend.max }}</span>
                         <span>{{ trendEndLabel }}</span>
                     </div>
                 </div>
@@ -936,7 +936,7 @@ export default {
                     x: i * w,
                     w: Math.max(w - 1, 1),
                     segs,
-                    title: `${time}  ↑${bk.up}  ↓${bk.down}  ⚠${bk.pending}  🔧${bk.maintenance}`,
+                    title: `${time} ↑${bk.up} ↓${bk.down} ⚠${bk.pending} 🔧${bk.maintenance}`,
                 };
             });
         },

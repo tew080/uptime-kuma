@@ -64,7 +64,7 @@
                             <rect x="16" y="17" width="6" height="5" rx="1" />
                             <path d="M12 7v5M5 17v-5h14v5" />
                         </svg>
-                        {{ $i18n && $i18n.locale && $i18n.locale.toLowerCase().startsWith("th") ? "แดชบอร์ดเครือข่าย" : "Network Dashboard" }}
+                        {{ networkDashboardLabel }}
                     </router-link>
                 </li>
                 <li v-if="$root.loggedIn" class="nav-item">
@@ -86,7 +86,7 @@
                                 >
                                     <strong>{{ $root.username }}</strong>
                                 </i18n-t>
-                                <span v-if="$root.username == null" class="dropdown-item-text">
+                                <span v-else class="dropdown-item-text">
                                     {{ $t("signedInDispDisabled") }}
                                 </span>
                             </li>
@@ -140,10 +140,10 @@
         </header>
 
         <!-- Mobile header -->
-        <header v-else class="d-flex flex-wrap justify-content-center pt-2 pb-2 mb-3">
+        <header v-else class="d-flex flex-wrap justify-content-center py-2 mb-3">
             <router-link to="/network" class="d-flex align-items-center text-dark text-decoration-none">
                 <object class="bi" width="40" height="40" data="/icon.svg" />
-                <span class="fs-4 title ms-2">Uptime Kuma for SRTH</span>
+                <span class="fs-4 title ms-2">{{ $t("Uptime Kuma for SRTH") }}</span>
             </router-link>
         </header>
 
@@ -215,6 +215,11 @@ export default {
             return classes;
         },
 
+        networkDashboardLabel() {
+            const locale = this.$i18n && this.$i18n.locale ? this.$i18n.locale.toLowerCase() : "en";
+            return locale.startsWith("th") ? "แดชบอร์ดเครือข่าย" : "Network Dashboard";
+        },
+
         hasNewVersion() {
             if (this.$root.info.latestVersion && this.$root.info.version) {
                 return compareVersions(this.$root.info.latestVersion, this.$root.info.version) >= 1;
@@ -223,8 +228,6 @@ export default {
             }
         },
     },
-
-    watch: {},
 
     mounted() {
         this.toastContainer = document.querySelector(".bottom-right.toast-container");
@@ -268,7 +271,6 @@ export default {
         color: #fff;
 
         .dark & {
-            background-color: $primary;
             color: #000;
         }
 
@@ -415,7 +417,7 @@ main {
         width: 24px;
         height: 24px;
         margin-right: 5px;
-        border-radius: 50rem;
+        border-radius: 50%;
         font-weight: bold;
         font-size: 10px;
     }

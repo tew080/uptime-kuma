@@ -29,8 +29,6 @@ export default {
 
 <style scoped>
 .network-details {
-    padding-left: 1.5rem;
-    padding-right: 1.5rem;
-    padding-bottom: 2rem;
+    padding: 0 1.5rem 2rem;
 }
 </style>
