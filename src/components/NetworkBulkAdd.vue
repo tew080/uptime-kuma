@@ -24,16 +24,40 @@
                         <span v-if="parsed.errors.length" class="text-danger"> · {{ parsed.errors.length }} {{ L("invalid", "ไม่ถูกต้อง") }}</span>
                     </span>
                 </div>
-                <textarea
-                    v-model="text"
-                    class="form-control mono"
-                    rows="10"
-                    spellcheck="false"
-                    :placeholder="'192.168.200.11\nSW-FL1-01 192.168.200.12\nSW-FL1-02,192.168.200.13,ชั้น 1 ห้อง IDF,switches\n192.168.200.20-30'"
-                ></textarea>
-                <ul v-if="parsed.errors.length" class="small text-danger mt-2 mb-0 ps-3">
-                    <li v-for="(e, i) in parsed.errors.slice(0, 5)" :key="i">{{ errorText(e) }}</li>
-                    <li v-if="parsed.errors.length > 5">… +{{ parsed.errors.length - 5 }}</li>
+                <div class="code-editor form-control p-0">
+                    <div class="gutter" aria-hidden="true">
+                        <div ref="gutterInner" class="gutter-inner">
+                            <div v-for="n in lineCount" :key="n" class="ln" :class="{ bad: badLines.has(n) }">{{ n }}</div>
+                        </div>
+                    </div>
+                    <div class="code-area">
+                        <div class="hl" aria-hidden="true">
+                            <div ref="hlInner" class="hl-inner">
+                                <div v-for="n in lineCount" :key="n" class="hl-line" :class="{ bad: badLines.has(n) }"></div>
+                            </div>
+                        </div>
+                        <textarea
+                            ref="ta"
+                            v-model="text"
+                            class="code-ta mono"
+                            wrap="off"
+                            spellcheck="false"
+                            :aria-label="L('Devices to add', 'รายการอุปกรณ์ที่จะเพิ่ม')"
+                            :placeholder="'192.168.200.11\nSW-FL1-01 192.168.200.12\nSW-FL1-02,192.168.200.13,ชั้น 1 ห้อง IDF,switches\n192.168.200.20-30'"
+                            @scroll="syncScroll"
+                        ></textarea>
+                    </div>
+                </div>
+                <div v-if="parsed.skipped" class="text-secondary small mt-1">
+                    {{ L(`${parsed.skipped} template block(s) skipped (register 0 / no address).`, `ข้าม template ${parsed.skipped} บล็อก (register 0 / ไม่มี address)`) }}
+                </div>
+                <ul v-if="parsed.errors.length" class="small mt-2 mb-0 ps-3 err-list">
+                    <li v-for="(e, i) in parsed.errors.slice(0, 8)" :key="i">
+                        <button type="button" class="btn btn-link btn-sm p-0 text-danger text-start" :title="L('Go to this line', 'ไปที่บรรทัดนี้')" @click="jumpTo(e.from)">
+                            {{ errorText(e) }}
+                        </button>
+                    </li>
+                    <li v-if="parsed.errors.length > 8" class="text-danger">… +{{ parsed.errors.length - 8 }}</li>
                 </ul>
             </div>
 
@@ -65,13 +89,8 @@
                                 <td><input v-model.trim="r.prefix" class="form-control form-control-sm" placeholder="192.168.200." /></td>
                                 <td><input v-model.trim="r.group" class="form-control form-control-sm" :placeholder="L('(default)', '(ค่าเริ่มต้น)')" /></td>
                                 <td><input v-model.trim="r.tags" class="form-control form-control-sm" placeholder="switch,access" /></td>
-                                <td>
-                                    <select v-model="r.types" class="form-select form-select-sm">
-                                        <option value="">{{ L("(default)", "(ค่าเริ่มต้น)") }}</option>
-                                        <option value="ping">Ping</option>
-                                        <option value="snmp">SNMP</option>
-                                        <option value="ping,snmp">Ping + SNMP</option>
-                                    </select>
+                                <td class="type-cell">
+                                    <TypePicker v-model="r.types" :placeholder="L('+ Add type…', '+ เพิ่มชนิด…')" :empty-label="L('(default)', '(ค่าเริ่มต้น)')" :label="L('Monitor type', 'ชนิด monitor')" />
                                 </td>
                                 <td><input v-model="r.community" type="password" autocomplete="off" class="form-control form-control-sm" :placeholder="L('(default)', '(ค่าเริ่มต้น)')" /></td>
                                 <td>
@@ -87,11 +106,10 @@
                 <div class="row g-2 mt-2">
                     <div class="col-md-4">
                         <label class="form-label small mb-1">{{ L("Default monitor types", "ชนิด monitor เริ่มต้น") }}</label>
-                        <select v-model="cfg.defaultTypes" class="form-select form-select-sm">
-                            <option value="ping">Ping</option>
-                            <option value="snmp">SNMP</option>
-                            <option value="ping,snmp">Ping + SNMP</option>
-                        </select>
+                        <TypePicker v-model="cfg.defaultTypes" :placeholder="L('+ Add type…', '+ เพิ่มชนิด…')" empty-label="(Ping)" :label="L('Monitor type', 'ชนิด monitor')" />
+                        <div class="form-text">
+                            {{ L("Several types = one monitor of each type per device. For types that are not tied to an IP (Docker, Push, databases…) use {name} / {ip} in the preset text fields.", "เลือกหลายชนิด = สร้างทุกชนิดให้แต่ละอุปกรณ์ ชนิดที่ไม่ผูกกับ IP (Docker, Push, ฐานข้อมูล ฯลฯ) ให้ใช้ {name} / {ip} ในช่องข้อความของพรีเซ็ต") }}
+                        </div>
                     </div>
                 </div>
             </div>
@@ -143,75 +161,59 @@
                 </div>
             </div>
 
-            <!-- Presets -->
+            <!-- Presets (one panel per type that is used; the fields come from the same schema as the bulk-edit dialog) -->
             <div class="shadow-box big-padding mb-3">
-                <h4 class="mb-2">{{ L("Monitor presets", "พรีเซ็ต monitor") }}</h4>
-                <div class="row g-4">
-                    <div class="col-lg-6">
-                        <h5>Ping</h5>
-                        <div class="row g-2">
-                            <div v-for="f in commonFields" :key="'p' + f.key" class="col-6">
-                                <label class="form-label small mb-1">{{ L(f.en, f.th) }}</label>
-                                <input v-model.number="cfg.ping[f.key]" type="number" min="0" class="form-control form-control-sm" />
-                            </div>
-                            <div v-for="f in pingFields" :key="'pp' + f.key" class="col-6">
-                                <label class="form-label small mb-1">{{ L(f.en, f.th) }}</label>
-                                <input v-model.number="cfg.ping[f.key]" type="number" min="0" class="form-control form-control-sm" />
-                            </div>
-                            <div class="col-6 d-flex align-items-end">
-                                <label class="form-check mb-1">
-                                    <input v-model="cfg.ping.ping_numeric" type="checkbox" class="form-check-input" />
-                                    <span class="form-check-label">{{ L("Numeric output", "Numeric Output") }}</span>
-                                </label>
-                            </div>
+                <h4 class="mb-1">{{ L("Monitor presets", "พรีเซ็ต monitor") }}</h4>
+                <p class="text-secondary small mb-3">
+                    {{
+                        L(
+                            "The fields follow the monitor type. In text fields {name} is the device name and {ip} / {hostname} its address, so every device gets its own value.",
+                            "ช่องตั้งค่าเปลี่ยนตามประเภท monitor ในช่องข้อความใช้ {name} = ชื่ออุปกรณ์ และ {ip} / {hostname} = ที่อยู่ เพื่อให้แต่ละอุปกรณ์ได้ค่าของตัวเอง"
+                        )
+                    }}
+                </p>
+                <div v-for="t in usedTypes" :key="t" class="preset-panel mb-3">
+                    <h5>{{ typeLabel(t) }}</h5>
+                    <div class="row g-2">
+                        <div v-for="d in visibleFields(t)" :key="t + d.key" :class="fieldCol(d)">
+                            <label v-if="d.input === 'bool'" class="form-check mt-3 mb-0">
+                                <input v-model="cfg.presets[t][d.key]" type="checkbox" class="form-check-input" />
+                                <span class="form-check-label small">{{ d.label }}</span>
+                            </label>
+                            <template v-else>
+                                <label class="form-label small mb-1">{{ d.label }}</label>
+                                <select v-if="d.input === 'select'" v-model="cfg.presets[t][d.key]" class="form-select form-select-sm">
+                                    <option v-for="[ value, name ] in optionsFor(d)" :key="String(value)" :value="value">{{ name }}</option>
+                                </select>
+                                <textarea v-else-if="d.input === 'textarea'" v-model="cfg.presets[t][d.key]" rows="3" class="form-control form-control-sm mono"></textarea>
+                                <input
+                                    v-else-if="d.input === 'number'"
+                                    v-model.number="cfg.presets[t][d.key]"
+                                    type="number"
+                                    :min="d.min"
+                                    :max="d.max"
+                                    class="form-control form-control-sm"
+                                />
+                                <input
+                                    v-else
+                                    v-model="cfg.presets[t][d.key]"
+                                    :type="d.input === 'password' ? 'password' : 'text'"
+                                    autocomplete="new-password"
+                                    class="form-control form-control-sm"
+                                    :class="{ mono: d.input !== 'password' }"
+                                />
+                            </template>
                         </div>
                     </div>
-                    <div class="col-lg-6">
-                        <h5>SNMP</h5>
-                        <div class="row g-2">
-                            <div v-for="f in commonFields" :key="'s' + f.key" class="col-6">
-                                <label class="form-label small mb-1">{{ L(f.en, f.th) }}</label>
-                                <input v-model.number="cfg.snmp[f.key]" type="number" min="0" class="form-control form-control-sm" />
-                            </div>
-                            <div class="col-6">
-                                <label class="form-label small mb-1">{{ L("Port", "พอร์ต") }}</label>
-                                <input v-model.number="cfg.snmp.port" type="number" min="1" max="65535" class="form-control form-control-sm" />
-                            </div>
-                            <div class="col-6">
-                                <label class="form-label small mb-1">{{ L("Community string", "Community string") }}</label>
-                                <input v-model="cfg.snmp.community" type="password" autocomplete="off" class="form-control form-control-sm" />
-                            </div>
-                            <div class="col-6">
-                                <label class="form-label small mb-1">{{ L("SNMP version", "SNMP version") }}</label>
-                                <select v-model="cfg.snmp.version" class="form-select form-select-sm">
-                                    <option value="1">1</option>
-                                    <option value="2c">2c</option>
-                                </select>
-                            </div>
-                            <div class="col-12">
-                                <label class="form-label small mb-1">OID</label>
-                                <input v-model.trim="cfg.snmp.oid" class="form-control form-control-sm mono" />
-                            </div>
-                            <div class="col-4">
-                                <label class="form-label small mb-1">JSON path</label>
-                                <input v-model.trim="cfg.snmp.jsonPath" class="form-control form-control-sm mono" />
-                            </div>
-                            <div class="col-4">
-                                <label class="form-label small mb-1">{{ L("Condition", "Condition") }}</label>
-                                <select v-model="cfg.snmp.operator" class="form-select form-select-sm">
-                                    <option v-for="o in operators" :key="o" :value="o">{{ o }}</option>
-                                </select>
-                            </div>
-                            <div class="col-4">
-                                <label class="form-label small mb-1">{{ L("Expected value", "ค่าที่คาดหวัง") }}</label>
-                                <input v-model="cfg.snmp.expected" class="form-control form-control-sm mono" />
-                            </div>
-                        </div>
-                        <div class="form-text">{{ L("SNMP v3 is not supported here; use the single form for it.", "ไม่รองรับ SNMP v3 ในโหมดนี้ ให้ใช้ฟอร์มทีละตัว") }}</div>
-                    </div>
+                    <div v-if="t === 'snmp'" class="form-text">{{ L("The SNMP community of a prefix rule overrides this one.", "SNMP community ของกฎ prefix จะใช้แทนค่านี้") }}</div>
                 </div>
-                <p class="text-secondary small mt-2 mb-0">
-                    {{ L("The SNMP community string is never saved in the browser; the other settings are remembered.", "SNMP community string จะไม่ถูกบันทึกไว้ในเบราว์เซอร์ ส่วนค่าอื่นจะถูกจำไว้") }}
+                <p class="text-secondary small mb-0">
+                    {{
+                        L(
+                            "Passwords, keys, headers, bodies and connection strings are never saved in the browser; the other settings are remembered.",
+                            "รหัสผ่าน คีย์ headers body และ connection string จะไม่ถูกบันทึกไว้ในเบราว์เซอร์ ส่วนค่าอื่นจะถูกจำไว้"
+                        )
+                    }}
                 </p>
             </div>
 
@@ -254,23 +256,27 @@
                                 <th>#</th>
                                 <th>{{ L("Result", "ผล") }}</th>
                                 <th>{{ L("Name", "ชื่อ") }}</th>
-                                <th>IP</th>
+                                <th>IP / {{ L("target", "เป้าหมาย") }}</th>
                                 <th>{{ L("Type", "ชนิด") }}</th>
                                 <th>{{ L("Group", "กลุ่ม") }}</th>
                                 <th>{{ L("Tags", "แท็ก") }}</th>
                             </tr>
                         </thead>
                         <tbody>
-                            <tr v-for="(it, i) in plan.items" :key="it.key" :class="{ 'text-secondary': it.status !== 'new' }">
+                            <tr v-for="(it, i) in plan.items" :key="i + it.key" :class="{ 'text-secondary': it.status !== 'new' }">
                                 <td>{{ i + 1 }}</td>
                                 <td>
                                     <span class="badge" :class="it.status === 'new' ? 'bg-primary' : 'bg-secondary'">
                                         {{ it.status === "new" ? L("ADD", "เพิ่ม") : L("SKIP", "ข้าม") }}
                                     </span>
+                                    <div v-if="it.why" class="small">{{ whyText(it.why) }}</div>
                                 </td>
                                 <td>{{ it.name }}</td>
-                                <td class="mono">{{ it.host.ip }}</td>
-                                <td>{{ it.type.toUpperCase() }}</td>
+                                <td class="mono">
+                                    {{ it.host.ip }}
+                                    <div v-if="it.target !== it.host.ip" class="text-secondary small">{{ it.target }}</div>
+                                </td>
+                                <td>{{ typeLabel(it.type) }}</td>
                                 <td>{{ it.group || "—" }}</td>
                                 <td>{{ it.tags.join(", ") || "—" }}</td>
                             </tr>
@@ -301,7 +307,7 @@
                     <span v-if="stopped"> · {{ L("Stopped by you", "หยุดโดยผู้ใช้") }}</span>
                 </p>
                 <ul v-if="failures.length" class="small text-danger ps-3">
-                    <li v-for="(f, i) in failures.slice(0, 30)" :key="i">{{ f.name }} ({{ f.ip }}, {{ f.type }}): {{ f.detail }}</li>
+                    <li v-for="(f, i) in failures.slice(0, 30)" :key="i">{{ f.name }} ({{ f.ip }}, {{ typeLabel(f.type) }}): {{ f.detail }}</li>
                     <li v-if="failures.length > 30">… +{{ failures.length - 30 }}</li>
                 </ul>
                 <div class="d-flex flex-wrap gap-2">
@@ -326,13 +332,67 @@
 </template>
 
 <script>
+import { h } from "vue";
 import { MIN_INTERVAL_SECOND } from "../util.ts";
 import { timeDurationFormatter } from "../util-frontend";
+import { TYPE_GROUPS, FIELDS, REQUIRED, isVisible } from "./network-bulk-schema.js";
 
 const STORE_KEY = "networkBulkAddSettings";
 const SOCKET_TIMEOUT_MS = 60000;
 const MAX_HOSTS = 2000;
 const MAX_RANGE = 1024;
+
+/** Every monitor type of the system (same list and labels as the single form): [value, label, group] */
+const TYPE_LIST = TYPE_GROUPS.flatMap(([ group, types ]) => types.map(([ value, label ]) => [ value, label, group ]));
+
+/** Fields that never go to localStorage (secrets / credentials) */
+const SECRET_KEYS = [ "tlsCert", "tlsKey", "tlsCa", "sshPrivateKey", "databaseConnectionString", "headers", "body", "grpcProtobuf", "grpcBody" ];
+const isSecretField = (key) => SECRET_KEYS.includes(key) || FIELDS.some((f) => f.key === key && f.input === "password");
+
+/** What this tool changes compared with the schema defaults (values from the .env of main.py + sane per-type ports) */
+const COMMON_OVERRIDE = { interval: 60, maxretries: 3, retryInterval: 60, resendInterval: 2 };
+const ADD_OVERRIDES = {
+    ping: { timeout: 48, ping_count: 1, ping_numeric: true, packetSize: 56, ping_per_request_timeout: 2 },
+    snmp: { timeout: 5, port: 161, radiusPassword: "public", snmpOid: "1.3.6.1.4.1.9.6.1.101", snmpVersion: "2c", jsonPath: "$", jsonPathOperator: "==", expectedValue: "" },
+    port: { port: 22 },
+    dns: { hostname: "example.com", dns_resolve_server: "{ip}", dns_resolve_type: "A", port: 53 },
+    ntp: { port: 123, interval: 300 },
+    radius: { port: 1812 },
+    sftp: { port: 22 },
+    smtp: { port: 25 },
+    "sip-options": { port: 5060 },
+    "websocket-upgrade": { url: "ws://{hostname}", accepted_statuscodes: "1000" },
+    docker: { docker_container: "{name}" },
+    "system-service": { system_service_name: "{name}" },
+    pm2: { system_service_name: "{name}" },
+};
+
+/**
+ * @returns {object} presets per monitor type: { type: { fieldKey: value } }
+ */
+function defaultPresets() {
+    const out = {};
+    for (const [ t ] of TYPE_LIST) {
+        const P = {};
+        for (const f of FIELDS) {
+            if ((!f.types || f.types.includes(t)) && f.def !== undefined) {
+                P[f.key] = f.def;
+            }
+        }
+        out[t] = Object.assign(P, COMMON_OVERRIDE, ADD_OVERRIDES[t] || {});
+    }
+    return out;
+}
+
+/**
+ * Random push token
+ * @param {number} length length
+ * @returns {string} token
+ */
+function randomToken(length) {
+    const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    return Array.from(crypto.getRandomValues(new Uint32Array(length)), (n) => chars[n % chars.length]).join("");
+}
 
 // <pure>
 const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
@@ -357,19 +417,162 @@ function validHost(s) {
     return /^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$/.test(s);
 }
 
+/** Which monitor properties identify "the same monitor" (duplicate check); [] = identified by name only */
+const IDENTITY = {
+    http: [ "url" ], keyword: [ "url" ], "json-query": [ "url" ], "real-browser": [ "url" ], "websocket-upgrade": [ "url" ],
+    port: [ "hostname", "port" ], ping: [ "hostname" ], dns: [ "dns_resolve_server", "hostname" ], steam: [ "hostname", "port" ], gamedig: [ "hostname", "port" ],
+    mqtt: [ "hostname", "port", "mqttTopic" ], radius: [ "hostname", "port" ], "tailscale-ping": [ "hostname" ], smtp: [ "hostname", "port" ], snmp: [ "hostname", "port" ],
+    "sip-options": [ "hostname", "port" ], sftp: [ "hostname", "port" ], ntp: [ "hostname", "port" ], globalping: [ "hostname", "url", "location" ],
+    docker: [ "docker_host", "docker_container" ], "system-service": [ "system_service_name" ], pm2: [ "system_service_name" ],
+    "grpc-keyword": [ "grpcUrl" ], "kafka-producer": [ "kafkaProducerBrokers", "kafkaProducerTopic" ], rabbitmq: [ "rabbitmqNodes" ],
+    sqlserver: [ "databaseConnectionString" ], mongodb: [ "databaseConnectionString" ], mysql: [ "databaseConnectionString" ],
+    oracledb: [ "databaseConnectionString" ], postgres: [ "databaseConnectionString" ], redis: [ "databaseConnectionString" ],
+    push: [], manual: [],
+};
+
 /**
- * Nagios "define host { ... }" blocks (same rules as main.py parse_cfg).
+ * @param {*} v value
+ * @returns {boolean} true for undefined / null / "" / [] / a bare "http://"
+ */
+function isEmpty(v) {
+    return v === undefined || v === null || v === "" || (Array.isArray(v) && !v.length) || v === "http://" || v === "https://";
+}
+
+/**
+ * @param {object} obj object
+ * @param {string} key "a" or "a.b"
+ * @returns {*} value
+ */
+function getPath(obj, key) {
+    return key.split(".").reduce((x, k) => x?.[k], obj);
+}
+
+/**
+ * @param {object} obj object (changed)
+ * @param {string} key "a" or "a.b"
+ * @param {*} value value
+ * @returns {void}
+ */
+function setPath(obj, key, value) {
+    const [ head, tail ] = key.split(".");
+    obj[head] = tail ? { ...(obj[head] || {}), [tail]: value } : value;
+}
+
+/**
+ * @param {object} m monitor (or payload)
+ * @returns {string} "type|n:name"
+ */
+function nameKey(m) {
+    return `${m.type}|n:${String(m.name ?? "").trim().toLowerCase()}`;
+}
+
+/**
+ * Key of what a monitor points at (same type + same address = same monitor); works for payloads and for monitors from the list.
+ * @param {object} m monitor (or payload)
+ * @returns {string} key
+ */
+function identityOf(m) {
+    const lc = (v) => (Array.isArray(v) ? v.map(lc).join(",") : String(v ?? "").trim().toLowerCase());
+    const keys = IDENTITY[m.type] || [];
+    const parts = keys.map((k) => lc(m[k]));
+    return keys.length && parts.some(Boolean) ? `${m.type}|${parts.join("|")}` : nameKey(m);
+}
+
+/**
+ * @param {object[]} monitors monitors from the list
+ * @returns {Set<string>} identity + name keys of every comparable monitor
+ */
+function existingKeysOf(monitors) {
+    const s = new Set();
+    for (const m of monitors) {
+        if (m && m.type && TYPE_LIST.some((x) => x[0] === m.type)) {
+            s.add(identityOf(m));
+            s.add(nameKey(m));
+        }
+    }
+    return s;
+}
+
+/**
+ * Short, secret-free text of the target of a monitor (never the connection string).
+ * @param {object} view monitor-like object
+ * @returns {string} text
+ */
+function targetText(view) {
+    const host = view.hostname ? view.hostname + (view.port ? ":" + view.port : "") : "";
+    return String(view.url || view.grpcUrl || host || view.docker_container || view.system_service_name || view.name || "");
+}
+
+/**
+ * {name} / {hostname} / {ip} in a preset value (as in the bulk-edit dialog)
+ * @param {string} str text
+ * @param {object} vars { name, hostname }
+ * @returns {string} text
+ */
+function subst(str, vars) {
+    return str.replace(/\{(name|hostname|ip)\}/g, (_, k) => (k === "name" ? vars.name : vars.hostname) || "");
+}
+
+/**
+ * The monitor properties produced by a preset for one device: only fields that belong to the type, are visible
+ * for the preset and have a value; numbers / bools / lists converted, {name} {ip} substituted (not in passwords).
+ * @param {{FIELDS: object[], isVisible: Function}} S schema
+ * @param {string} type monitor type
+ * @param {object} P preset values
+ * @param {{name: string, hostname: string}} vars device
+ * @param {string} community SNMP community of the matching rule ("" = use the preset)
+ * @returns {object} { "key": value }
+ */
+function resolveFields(S, type, P, vars, community) {
+    const out = {};
+    const ctx = { type, ...P };
+    for (const f of S.FIELDS) {
+        if (f.key === "description" || !(f.key in P) || !S.isVisible(f, ctx)) {
+            continue;
+        }
+        let v = P[f.key];
+        if (v === undefined || v === "" || (v === null && f.input !== "select")) {
+            continue;
+        }
+        if (f.input === "number") {
+            v = Number(v);
+            if (!Number.isFinite(v)) {
+                continue;
+            }
+        } else if (f.input === "bool") {
+            v = !!v;
+        } else if (f.input === "list") {
+            v = String(v).split(",").map((x) => x.trim()).filter(Boolean).map((x) => subst(x, vars));
+        } else if (f.input !== "password" && typeof v === "string") {
+            v = subst(v, vars);
+        }
+        out[f.key] = v;
+    }
+    if (type === "snmp" && community) {
+        out.radiusPassword = community;
+    }
+    return out;
+}
+
+/**
+ * Nagios "define host { ... }" blocks (same rules as main.py parse_cfg). Templates (`register 0`, or no
+ * host_name and no address) are skipped silently; a block with only one of host_name / address is an error.
  * @param {string} text file text
- * @returns {{hosts: object[], errors: object[]}} hosts + errors
+ * @returns {{hosts: object[], errors: object[], skipped: number}} hosts, errors (with 1-based line range) and skipped templates
  */
 function parseCfgText(text) {
     const hosts = [];
     const errors = [];
+    let skipped = 0;
     const re = /define\s+host\s*\{([\s\S]*?)\}/gi;
     let m;
-    let n = 0;
     while ((m = re.exec(text))) {
-        n++;
+        const lineStart = text.lastIndexOf("\n", m.index - 1) + 1;
+        if (/^\s*[#;]/.test(text.slice(lineStart, m.index))) {
+            continue; // "define host {" inside a comment
+        }
+        const from = text.slice(0, m.index).split("\n").length;
+        const to = from + m[0].split("\n").length - 1;
         const d = {};
         for (const raw of m[1].split(/\r?\n/)) {
             const line = raw.split(";")[0].trim();
@@ -381,21 +584,23 @@ function parseCfgText(text) {
                 d[mm[1].toLowerCase()] = mm[2].trim();
             }
         }
-        if (!d.host_name || !d.address) {
-            errors.push({ code: "missing", line: n, text: (d.host_name || d.address || "").slice(0, 60) });
+        if (d.register === "0" || (!d.host_name && !d.address)) {
+            skipped++;
+        } else if (!d.host_name || !d.address) {
+            errors.push({ code: "missing", from, to, text: (d.host_name || d.address).slice(0, 60) });
         } else if (!validHost(d.address)) {
-            errors.push({ code: "badaddr", line: n, text: d.address });
+            errors.push({ code: "badaddr", from, to, text: d.address });
         } else {
             hosts.push({ name: d.host_name, ip: d.address, alias: d.alias || "", hostgroups: d.hostgroups || "" });
         }
     }
-    return { hosts, errors };
+    return { hosts, errors, skipped };
 }
 
 /**
  * One device per line: "IP", "name IP", "name,IP,alias,hostgroups" (tab / comma / spaces) or an IP range.
  * @param {string} text list text
- * @returns {{hosts: object[], errors: object[]}} hosts + errors
+ * @returns {{hosts: object[], errors: object[], skipped: number}} hosts + errors
  */
 function parseLines(text) {
     const hosts = [];
@@ -410,7 +615,7 @@ function parseLines(text) {
             const a = Number(range[2]);
             const b = Number(range[3]);
             if (!validIp(range[1] + "0") || a > b || b > 255 || b - a + 1 > MAX_RANGE) {
-                errors.push({ code: "range", line: i + 1, text: line });
+                errors.push({ code: "range", from: i + 1, to: i + 1, text: line });
                 return;
             }
             for (let k = a; k <= b; k++) {
@@ -436,17 +641,17 @@ function parseLines(text) {
             others = [ cols[0], ...cols.slice(2) ];
         }
         if (!validHost(address)) {
-            errors.push({ code: "badaddr", line: i + 1, text: address });
+            errors.push({ code: "badaddr", from: i + 1, to: i + 1, text: address });
             return;
         }
         hosts.push({ name: others[0] || address, ip: address, alias: others[1] || "", hostgroups: others[2] || "" });
     });
-    return { hosts, errors };
+    return { hosts, errors, skipped: 0 };
 }
 
 /**
  * @param {string} text input text
- * @returns {{hosts: object[], errors: object[]}} parsed devices and invalid lines
+ * @returns {{hosts: object[], errors: object[], skipped: number}} parsed devices, invalid lines/blocks, skipped templates
  */
 function parseHosts(text) {
     const src = String(text || "").replace(/^\uFEFF/, "");
@@ -481,7 +686,7 @@ function parseTypes(str) {
     const out = [];
     for (const x of String(str || "").split(",")) {
         const t = x.trim().toLowerCase();
-        if ((t === "ping" || t === "snmp") && !out.includes(t)) {
+        if (TYPE_LIST.some((x) => x[0] === t) && !out.includes(t)) {
             out.push(t);
         }
     }
@@ -498,14 +703,15 @@ function ipKey(ip) {
 }
 
 /**
- * Turn the devices + settings into the list of monitors to create (same rules as main.py:
- * prefix rule > group-by, prefix tags + tag formats, name/description formats, Ping/SNMP per prefix).
+ * Turn the devices + settings into the list of monitors to create (same rules as main.py: prefix rule > group-by,
+ * prefix tags + tag formats, name / description formats, types per prefix) with the properties of every preset resolved.
  * @param {object[]} hosts parsed devices
- * @param {object} cfg settings
- * @param {Set<string>} existing "ip|type" of monitors that already exist (lower case)
+ * @param {object} cfg settings (cfg.presets[type] = preset values)
+ * @param {Set<string>} existing keys of the monitors that already exist (existingKeysOf)
+ * @param {{FIELDS: object[], isVisible: Function}} S schema
  * @returns {{items: object[], dupSkipped: number, dupReplaced: string[]}} plan
  */
-function buildItems(hosts, cfg, existing) {
+function buildItems(hosts, cfg, existing, S) {
     const byIp = new Map();
     let dupSkipped = 0;
     const dupReplaced = [];
@@ -526,6 +732,7 @@ function buildItems(hosts, cfg, existing) {
     const defaultTypes = parseTypes(cfg.defaultTypes);
     const formats = String(cfg.tagFormats || "").split(",").map((s) => s.trim()).filter(Boolean);
     const items = [];
+    const seen = new Set();
 
     for (const h of list) {
         const rule = rules.find((r) => h.ip.startsWith(r.p)) || null;
@@ -565,26 +772,53 @@ function buildItems(hosts, cfg, existing) {
         }
 
         for (const type of useTypes) {
+            const label = (TYPE_LIST.find((x) => x[0] === type) || [ type, type ])[1];
             let tpl = cfg.nameFormat || "{name} ({ip})";
-            if (useTypes.length > 1 && !/\{type\}|\{TYPE\}/.test(tpl)) {
-                tpl += " [{TYPE}]";
+            if (useTypes.length > 1 && !/\{type\}|\{TYPE\}|\{LABEL\}/.test(tpl)) {
+                tpl += " [{LABEL}]";
             }
-            const tv = { ...v, type, TYPE: type.toUpperCase() };
+            const tv = { ...v, type, TYPE: type.toUpperCase(), LABEL: label };
             let name = fill(tpl, tv);
             if (h.name === h.ip) {
                 name = name.split(`${h.ip} (${h.ip})`).join(h.ip);
             }
-            const key = `${h.ip.toLowerCase()}|${type}`;
+            name = name.trim() || h.ip;
+
+            const values = resolveFields(S, type, (cfg.presets || {})[type] || {}, { name: h.name, hostname: h.ip }, rule && rule.community ? rule.community : "");
+            const view = { type, name };
+            for (const [ k, val ] of Object.entries(values)) {
+                setPath(view, k, val);
+            }
+            const key = identityOf(view);
+            let status = "new";
+            let why = "";
+            if (existing.has(key)) {
+                status = "exists";
+                why = "address";
+            } else if (existing.has(nameKey(view))) {
+                status = "exists";
+                why = "name";
+            } else if (seen.has(key)) {
+                status = "exists";
+                why = "dup";
+            }
+            if (status === "new") {
+                seen.add(key);
+            }
             items.push({
                 key,
                 host: h,
+                target: targetText(view),
                 type,
-                name: name.trim() || h.ip,
-                description: fill(cfg.descFormat, tv).trim().replace(/^\|\s*/, ""), // no dangling "| " when the alias is empty
+                name,
+                description: fill(cfg.descFormat, tv).trim().replace(/^\|\s*/, ""),
                 group,
                 tags,
                 community: rule && rule.community ? rule.community : "",
-                status: existing.has(key) ? "exists" : "new",
+                values,
+                view,
+                status,
+                why,
             });
         }
     }
@@ -619,12 +853,66 @@ function defaultCfg() {
         tagColor: "#ba68c8",
         nameFormat: "{name} ({ip})",
         descFormat: "{alias} | group: {hostgroups}",
-        ping: { interval: 60, maxretries: 3, retryInterval: 60, resendInterval: 2, timeout: 48, ping_count: 1, ping_numeric: true, packetSize: 56, ping_per_request_timeout: 2 },
-        snmp: { interval: 60, maxretries: 3, retryInterval: 60, resendInterval: 2, timeout: 5, port: 161, community: "public", oid: "1.3.6.1.4.1.9.6.1.101", version: "2c", jsonPath: "$", operator: "==", expected: "" },
+        presets: defaultPresets(),
     };
 }
 
+/**
+ * Select + chips to choose one or more monitor types (same grouped list as the single form).
+ * Rendered with h(); its CSS is the non-scoped <style> block at the bottom.
+ */
+const TypePicker = {
+    props: {
+        modelValue: { type: String, default: "" },
+        placeholder: { type: String, default: "+" },
+        emptyLabel: { type: String, default: "" },
+        label: { type: String, default: "" },
+    },
+    emits: [ "update:modelValue" ],
+    computed: {
+        list() {
+            return parseTypes(this.modelValue);
+        },
+    },
+    methods: {
+        emitList(list) {
+            this.$emit("update:modelValue", list.join(","));
+        },
+        add(e) {
+            const v = e.target.value;
+            e.target.value = "";
+            if (v && !this.list.includes(v)) {
+                this.emitList([ ...this.list, v ]);
+            }
+        },
+        remove(t) {
+            this.emitList(this.list.filter((x) => x !== t));
+        },
+    },
+    render() {
+        const label = (t) => (TYPE_LIST.find((x) => x[0] === t) || [ t, t ])[1];
+        const groups = [ ...new Set(TYPE_LIST.map((x) => x[2])) ];
+        return h("div", { class: "nba-type-picker" }, [
+            ...this.list.map((t) =>
+                h("span", { class: "badge bg-secondary nba-chip", key: t }, [
+                    label(t),
+                    h("button", { type: "button", class: "nba-chip-x", "aria-label": "remove " + label(t), onClick: () => this.remove(t) }, "×"),
+                ])
+            ),
+            !this.list.length && this.emptyLabel ? h("span", { class: "text-secondary small" }, this.emptyLabel) : null,
+            h("select", { class: "form-select form-select-sm nba-add", "aria-label": this.label || this.placeholder, onChange: this.add }, [
+                h("option", { value: "" }, this.placeholder),
+                ...groups.map((g) =>
+                    h("optgroup", { label: g }, TYPE_LIST.filter((x) => x[2] === g).map((x) => h("option", { value: x[0], disabled: this.list.includes(x[0]) }, x[1])))
+                ),
+            ]),
+        ]);
+    },
+};
+
 export default {
+    components: { TypePicker },
+
     props: {
         /** The same defaults EditMonitor uses for a new monitor (so the payload has exactly the same shape) */
         baseMonitor: { type: Object, required: true },
@@ -649,19 +937,7 @@ export default {
             stopRequested: false,
             stopped: false,
             gone: false,
-            operators: [ "==", "!=", "<", "<=", ">", ">=", "contains" ],
-            commonFields: [
-                { key: "interval", en: "Interval (s)", th: "ช่วงเวลาทดสอบ (วินาที)" },
-                { key: "maxretries", en: "Retries", th: "จำนวนครั้งที่ลองใหม่" },
-                { key: "retryInterval", en: "Retry interval (s)", th: "ระยะห่างทดสอบใหม่ (วินาที)" },
-                { key: "resendInterval", en: "Resend every X failures (0 = off)", th: "แจ้งซ้ำทุก X ครั้ง (0 = ปิด)" },
-                { key: "timeout", en: "Timeout (s)", th: "Timeout (วินาที)" },
-            ],
-            pingFields: [
-                { key: "ping_count", en: "Max packets", th: "จำนวน packet สูงสุด" },
-                { key: "packetSize", en: "Packet size (bytes)", th: "ขนาด packet (bytes)" },
-                { key: "ping_per_request_timeout", en: "Per-ping timeout (s)", th: "Per-Ping Timeout (วินาที)" },
-            ],
+            LH: 20,
         };
     },
 
@@ -672,6 +948,32 @@ export default {
 
         notificationList() {
             return this.$root.notificationList || [];
+        },
+
+        lineCount() {
+            return this.text.split("\n").length;
+        },
+
+        /** 1-based line numbers that belong to an invalid line / define host block */
+        badLines() {
+            const s = new Set();
+            for (const e of this.parsed.errors) {
+                for (let n = e.from; n <= e.to; n++) {
+                    s.add(n);
+                }
+            }
+            return s;
+        },
+
+        /** Types that appear in the default types or in a rule: each gets a preset panel */
+        usedTypes() {
+            const out = [];
+            for (const t of [ ...parseTypes(this.cfg.defaultTypes), ...this.cfg.rules.flatMap((r) => parseTypes(r.types)) ]) {
+                if (!out.includes(t)) {
+                    out.push(t);
+                }
+            }
+            return out.length ? out : [ "ping" ];
         },
 
         existingGroupNames() {
@@ -700,6 +1002,9 @@ export default {
     },
 
     watch: {
+        text() {
+            this.$nextTick(() => this.syncScroll());
+        },
         cfg: {
             deep: true,
             handler() {
@@ -767,8 +1072,9 @@ export default {
                         d[k] = s[k];
                     }
                 }
-                Object.assign(d.ping, s.ping || {});
-                Object.assign(d.snmp, s.snmp || {}, { community: d.snmp.community });
+                for (const [ t ] of TYPE_LIST) {
+                    Object.assign(d.presets[t], (s.presets && s.presets[t]) || {});
+                }
                 if (Array.isArray(s.rules)) {
                     d.rules = s.rules.map((r) => ({
                         prefix: String(r.prefix || ""),
@@ -788,8 +1094,14 @@ export default {
         saveCfg() {
             try {
                 const s = JSON.parse(JSON.stringify(this.cfg));
-                s.snmp.community = "";
                 s.rules.forEach((r) => (r.community = ""));
+                for (const t of Object.keys(s.presets)) {
+                    for (const k of Object.keys(s.presets[t])) {
+                        if (isSecretField(k)) {
+                            delete s.presets[t][k]; // secrets are never kept in the browser
+                        }
+                    }
+                }
                 localStorage.setItem(STORE_KEY, JSON.stringify(s));
             } catch {
                 // storage unavailable / full: settings just are not remembered
@@ -815,8 +1127,51 @@ export default {
                 + "SW-FL1-02,192.168.200.12,Floor 1 IDF 2,switches\n192.168.200.20-22\n";
         },
 
+        whyText(why) {
+            return why === "name"
+                ? this.L("same name already exists", "มีชื่อนี้อยู่แล้ว")
+                : why === "dup"
+                    ? this.L("same address as another row", "ที่อยู่ซ้ำกับแถวอื่น")
+                    : this.L("already exists (same address)", "มีอยู่แล้ว (ที่อยู่เดียวกัน)");
+        },
+
+        typeLabel(t) {
+            return (TYPE_LIST.find((x) => x[0] === t) || [ t, t ])[1];
+        },
+
+        /** Keep the line-number gutter and the red bands aligned with the textarea scroll */
+        syncScroll() {
+            const ta = this.$refs.ta;
+            if (!ta) {
+                return;
+            }
+            const y = `translateY(${-ta.scrollTop}px)`;
+            for (const r of [ "gutterInner", "hlInner" ]) {
+                if (this.$refs[r]) {
+                    this.$refs[r].style.transform = y;
+                }
+            }
+        },
+
+        /** Select the given 1-based line in the textarea and scroll it into view */
+        jumpTo(line) {
+            const ta = this.$refs.ta;
+            if (!ta) {
+                return;
+            }
+            const lines = this.text.split("\n");
+            let pos = 0;
+            for (let i = 0; i < line - 1 && i < lines.length; i++) {
+                pos += lines[i].length + 1;
+            }
+            ta.focus();
+            ta.setSelectionRange(pos, pos + (lines[line - 1] || "").length);
+            ta.scrollTop = Math.max(0, (line - 3) * this.LH);
+            this.syncScroll();
+        },
+
         errorText(e) {
-            const where = e.line ? `${this.L("line", "บรรทัด")} ${e.line}: ` : "";
+            const where = `${this.L("line", "บรรทัด")} ${e.from === e.to ? e.from : e.from + "–" + e.to}: `;
             if (e.code === "missing") {
                 return `${where}${this.L("define host without host_name / address", "define host ที่ไม่มี host_name / address")} ${e.text}`;
             }
@@ -826,38 +1181,79 @@ export default {
             return `${where}${this.L("invalid IP / host name", "IP / ชื่อโฮสต์ไม่ถูกต้อง")} ${e.text}`;
         },
 
+        /** Fields of the preset panel of a type (the same schema as the bulk-edit dialog) */
+        visibleFields(t) {
+            const ctx = { type: t, ...this.cfg.presets[t] };
+            return FIELDS.filter((d) => d.key !== "description" && isVisible(d, ctx));
+        },
+
+        optionsFor(d) {
+            const sources = {
+                proxy: () => (this.$root.proxyList || []).map((p) => [ p.id, `${p.protocol}://${p.host}:${p.port}` ]),
+                docker: () => (this.$root.dockerHostList || []).map((h) => [ h.id, h.name ]),
+                browser: () => (this.$root.remoteBrowserList || []).map((b) => [ b.id, b.name ]),
+            };
+            return d.source ? [ [ null, "-" ], ...sources[d.source]() ] : d.options;
+        },
+
+        fieldCol(d) {
+            if (d.input === "textarea" || d.input === "list" || d.json) {
+                return "col-12";
+            }
+            return d.input === "bool" ? "col-6 col-md-4" : d.input === "number" || d.input === "select" ? "col-6 col-md-3" : "col-md-6";
+        },
+
         /** Validate the presets of the types that are actually used (same rules as the single form) */
         presetError(types) {
             const min = MIN_INTERVAL_SECOND;
             for (const t of types) {
-                const p = this.cfg[t];
-                const label = t.toUpperCase();
-                const num = (v) => Number.isFinite(v);
-                if (![ p.interval, p.retryInterval, p.maxretries, p.resendInterval, p.timeout ].every(num)) {
-                    return `${label}: ${this.L("fill in every number", "กรอกตัวเลขให้ครบ")}`;
+                const p = this.cfg.presets[t];
+                const label = this.typeLabel(t);
+                for (const d of this.visibleFields(t)) {
+                    const v = p[d.key];
+                    if (d.input === "number" && v !== undefined && v !== "") {
+                        const n = Number(v);
+                        if (!Number.isFinite(n) || (d.min !== undefined && n < d.min) || (d.max !== undefined && n > d.max)) {
+                            return `${label}: ${d.label} ${this.L("is out of range", "อยู่นอกช่วงที่กำหนด")}`;
+                        }
+                    }
+                    if (d.json && typeof v === "string" && v.trim()) {
+                        try {
+                            JSON.parse(v);
+                        } catch {
+                            return `${label}: ${d.label} ${this.L("is not valid JSON", "ไม่ใช่ JSON ที่ถูกต้อง")}`;
+                        }
+                    }
                 }
-                if (p.interval < min || p.retryInterval < min) {
+                if (Number(p.interval) < min || Number(p.retryInterval) < min) {
                     return `${label}: ${this.L("interval must be at least", "ช่วงเวลาทดสอบต้องไม่น้อยกว่า")} ${min}`;
                 }
                 if (t === "ping") {
-                    if (![ p.ping_count, p.packetSize, p.ping_per_request_timeout ].every(num)) {
-                        return `${label}: ${this.L("fill in every number", "กรอกตัวเลขให้ครบ")}`;
-                    }
-                    if (p.timeout < p.ping_per_request_timeout) {
+                    if (Number(p.timeout) < Number(p.ping_per_request_timeout)) {
                         return `${label}: ${this.L("global timeout is below the per-ping timeout", "Global Timeout น้อยกว่า Per-Ping Timeout")}`;
                     }
-                    const worst = Math.min(p.timeout, p.ping_count * p.ping_per_request_timeout);
+                    const worst = Math.min(Number(p.timeout), Number(p.ping_count) * Number(p.ping_per_request_timeout));
                     const need = Math.max(min, Math.ceil(worst * 1.1));
-                    if (p.interval < need) {
+                    if (Number(p.interval) < need) {
                         return `${label}: ${this.L("interval must be at least", "ช่วงเวลาทดสอบต้องไม่น้อยกว่า")} ${need}`;
                     }
-                } else {
-                    if (!Number.isInteger(p.port) || p.port < 1 || p.port > 65535) {
-                        return `${label}: ${this.L("invalid port", "พอร์ตไม่ถูกต้อง")}`;
-                    }
-                    if (!String(p.oid || "").trim()) {
-                        return `${label}: OID ${this.L("is required", "ห้ามว่าง")}`;
-                    }
+                }
+            }
+            return "";
+        },
+
+        /** Settings the type cannot work without (REQUIRED of the schema), checked on the first new device of each type */
+        requiredError(items) {
+            const done = new Set();
+            for (const it of items.filter((i) => i.status === "new")) {
+                if (done.has(it.type)) {
+                    continue;
+                }
+                done.add(it.type);
+                const missing = (REQUIRED[it.type] || []).filter((k) => isEmpty(getPath(it.view, k)));
+                if (missing.length) {
+                    const names = missing.map((k) => FIELDS.find((d) => d.key === k)?.label || k);
+                    return `${this.typeLabel(it.type)}: ${this.L("fill in", "กรอก")} ${names.join(", ")}`;
                 }
             }
             return "";
@@ -877,15 +1273,10 @@ export default {
             } catch {
                 // keep the tags we already have
             }
-            const existing = new Set();
-            for (const m of Object.values(this.$root.monitorList || {})) {
-                if (m && m.hostname && (m.type === "ping" || m.type === "snmp")) {
-                    existing.add(`${String(m.hostname).trim().toLowerCase()}|${m.type}`);
-                }
-            }
-            const plan = buildItems(this.parsed.hosts, this.cfg, existing);
+            const existing = existingKeysOf(Object.values(this.$root.monitorList || {}));
+            const plan = buildItems(this.parsed.hosts, this.cfg, existing, { FIELDS, isVisible });
             const used = [ ...new Set(plan.items.filter((i) => i.status === "new").map((i) => i.type)) ];
-            const err = this.presetError(used);
+            const err = this.presetError(used) || this.requiredError(plan.items);
             if (err) {
                 this.error = err;
                 this.step = "form";
@@ -901,40 +1292,20 @@ export default {
         },
 
         buildPayload(it, groupIds) {
-            const t = it.type;
-            const P = this.cfg[t];
             const p = JSON.parse(JSON.stringify(this.baseMonitor));
             Object.assign(p, {
-                type: t,
+                type: it.type,
                 name: it.name,
-                hostname: it.host.ip,
                 description: it.description,
                 parent: it.group ? groupIds[it.group] ?? null : null,
-                interval: P.interval,
-                retryInterval: P.retryInterval,
-                resendInterval: P.resendInterval,
-                maxretries: P.maxretries,
-                timeout: P.timeout,
                 notificationIDList: Object.fromEntries(this.notificationIds.map((id) => [ id, true ])),
                 conditions: [],
             });
-            if (t === "ping") {
-                Object.assign(p, {
-                    ping_count: P.ping_count,
-                    ping_numeric: !!P.ping_numeric,
-                    packetSize: P.packetSize,
-                    ping_per_request_timeout: P.ping_per_request_timeout,
-                });
-            } else {
-                Object.assign(p, {
-                    port: P.port,
-                    radiusPassword: it.community || P.community,
-                    snmpOid: P.oid,
-                    snmpVersion: P.version,
-                    jsonPath: P.jsonPath || "$",
-                    jsonPathOperator: P.operator,
-                    expectedValue: P.expected,
-                });
+            for (const [ k, v ] of Object.entries(it.values)) {
+                setPath(p, k, v);
+            }
+            if (it.type === "push") {
+                p.pushToken = randomToken(32); // every push monitor needs its own token
             }
             if ("humanReadableInterval" in p) {
                 p.humanReadableInterval = timeDurationFormatter.secondsToHumanReadableFormat(p.interval);
@@ -1042,10 +1413,10 @@ export default {
         downloadResult() {
             const rows = [ [ "Result", "Name", "IP", "Type", "Group", "Tags", "Detail" ] ];
             for (const it of this.plan.items.filter((i) => i.status !== "new")) {
-                rows.push([ "SKIP (exists)", it.name, it.host.ip, it.type, it.group || "", it.tags.join(" | "), "" ]);
+                rows.push([ "SKIP (exists)", it.name, it.target, it.type, it.group || "", it.tags.join(" | "), "" ]);
             }
             for (const r of this.results) {
-                rows.push([ r.status, r.it.name, r.it.host.ip, r.it.type, r.it.group || "", r.it.tags.join(" | "), r.detail ]);
+                rows.push([ r.status, r.it.name, r.it.target, r.it.type, r.it.group || "", r.it.tags.join(" | "), r.detail ]);
             }
             const blob = new Blob([ "\uFEFF" + rows.map((r) => r.map(csvCell).join(",")).join("\r\n") ], { type: "text/csv;charset=utf-8" });
             const url = URL.createObjectURL(blob);
@@ -1062,6 +1433,87 @@ export default {
 </script>
 
 <style scoped>
+.code-editor {
+    position: relative;
+    display: flex;
+    height: 340px;
+    overflow: hidden;
+    font-size: 13px;
+    line-height: 20px;
+}
+.gutter {
+    flex: 0 0 auto;
+    min-width: 46px;
+    overflow: hidden;
+    border-right: 1px solid rgba(128, 128, 128, 0.35);
+    background: rgba(128, 128, 128, 0.1);
+    text-align: right;
+    user-select: none;
+}
+.gutter-inner,
+.hl-inner {
+    padding-top: 6px;
+    will-change: transform;
+}
+.ln {
+    height: 20px;
+    padding: 0 8px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: rgba(128, 128, 128, 0.9);
+}
+.ln.bad {
+    background: rgba(220, 53, 69, 0.9);
+    color: #fff;
+}
+.code-area {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+.hl {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+}
+.hl-line {
+    height: 20px;
+}
+.hl-line.bad {
+    background: rgba(220, 53, 69, 0.2);
+}
+.code-ta {
+    position: relative;
+    z-index: 1;
+    display: block;
+    width: 100%;
+    height: 100%;
+    padding: 6px 8px;
+    border: 0;
+    outline: 0;
+    resize: none;
+    overflow: auto;
+    white-space: pre;
+    background: transparent;
+    color: inherit;
+    font-size: 13px;
+    line-height: 20px;
+}
+.code-editor:focus-within {
+    border-color: #86b7fe;
+    box-shadow: 0 0 0 0.2rem rgba(13, 110, 253, 0.15);
+}
+.preset-panel + .preset-panel {
+    padding-top: 12px;
+    border-top: 1px solid rgba(128, 128, 128, 0.25);
+}
+.err-list {
+    max-height: 140px;
+    overflow: auto;
+}
+.type-cell {
+    min-width: 220px;
+}
 .mono {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
@@ -1079,5 +1531,38 @@ export default {
 .preview-wrap thead,
 .preview-wrap thead tr {
     background-color: inherit;
+}
+</style>
+
+<!-- Not scoped: TypePicker is rendered by an h() function component -->
+<style>
+.nba-type-picker {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+}
+.nba-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-weight: normal;
+}
+.nba-chip-x {
+    padding: 0 2px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0.8;
+}
+.nba-chip-x:hover {
+    opacity: 1;
+}
+.nba-add {
+    width: auto;
+    min-width: 130px;
+    flex: 0 1 160px;
 }
 </style>
