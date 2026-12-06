@@ -345,9 +345,30 @@
                         {{ L("Compact", "กะทัดรัด") }}
                     </button>
                 </div>
-                <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="visibleRows.length === 0" @click="exportCsv">
-                    {{ L("Export CSV", "ส่งออก CSV") }}
-                </button>
+                <div class="btn-group btn-group-sm" role="group" :aria-label="L('Export', 'ส่งออก')">
+                    <button
+                        type="button"
+                        class="btn btn-outline-secondary"
+                        :disabled="visibleRows.length === 0"
+                        @click="exportCsv"
+                    >
+                        {{ L("Export CSV", "ส่งออก CSV") }}
+                    </button>
+                    <button
+                        type="button"
+                        class="btn btn-outline-secondary"
+                        :disabled="visibleRows.length === 0 || xlsxExporting"
+                        @click="exportXlsx"
+                    >
+                        <span
+                            v-if="xlsxExporting"
+                            class="spinner-border spinner-border-sm me-1"
+                            role="status"
+                            aria-hidden="true"
+                        ></span>
+                        {{ L("Export Excel", "ส่งออก Excel") }}
+                    </button>
+                </div>
             </div>
         </div>
 
@@ -732,6 +753,7 @@ export default {
             bulkBusy: false,
             bulkProgress: "",
             insight: { flap: {}, events: 0, mttrMs: null, resolvedN: 0 },
+            xlsxExporting: false,
         };
     },
 
@@ -1888,6 +1910,49 @@ export default {
         },
 
         /**
+         * File timestamp in YYYYMMDD-HHMMSS format (local time).
+         * @returns {string} stamp
+         */
+        stampNow() {
+            const d = new Date();
+            const p = (n) => String(n).padStart(2, "0");
+            return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+        },
+
+        /**
+         * ISO 8601 (UTC) string from a heartbeat time string; "" when not parsable.
+         * @param {string|undefined} t heartbeat time
+         * @returns {string} ISO string or ""
+         */
+        beatIso(t) {
+            if (!t) {
+                return "";
+            }
+            const s = String(t).replace(" ", "T");
+            const ms = Date.parse(/(Z|[+-]\d\d:?\d\d)$/.test(s) ? s : s + "Z");
+            return Number.isNaN(ms) ? "" : new Date(ms).toISOString();
+        },
+
+        /**
+         * Load an external script once; resolves immediately when the src is already present.
+         * @param {string} src script URL
+         * @returns {Promise<void>}
+         */
+        loadScript(src) {
+            return new Promise((resolve, reject) => {
+                if (document.querySelector(`script[src="${src}"]`)) {
+                    resolve();
+                    return;
+                }
+                const el = document.createElement("script");
+                el.src = src;
+                el.onload = resolve;
+                el.onerror = () => reject(new Error("Failed to load: " + src));
+                document.head.appendChild(el);
+            });
+        },
+
+        /**
          * Download the currently visible rows as CSV (UTF-8 BOM so Excel reads Thai correctly).
          * @returns {void}
          */
@@ -1909,16 +1974,217 @@ export default {
             }
             const blob = new Blob([ "\uFEFF" + lines.join("\r\n") ], { type: "text/csv;charset=utf-8" });
             const url = URL.createObjectURL(blob);
-            const d = new Date();
-            const p2 = (x) => String(x).padStart(2, "0");
-            const stamp = `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`;
             const a = document.createElement("a");
             a.href = url;
-            a.download = `network-${stamp}.csv`;
+            a.download = `network-${this.stampNow()}.csv`;
             document.body.appendChild(a);
             a.click();
             a.remove();
             setTimeout(() => URL.revokeObjectURL(url), 1000);
+        },
+
+        /**
+         * Download a formatted Excel workbook (.xlsx) with three sheets:
+         *   1. Summary  — report metadata + KPI snapshot + performance metrics
+         *   2. Devices  — full device inventory (all visible rows)
+         *   3. Alerts   — active alerts only (down / pending)
+         *
+         * Uses SheetJS Community Edition loaded from cdnjs on first call.
+         * Columns that carry numbers (Uptime %, Latency, Down for min) are written
+         * as actual numbers so Excel formulas and sorting work correctly.
+         * All timestamps follow ISO 8601 (UTC).
+         * @returns {Promise<void>}
+         */
+        async exportXlsx() {
+            if (this.xlsxExporting) {
+                return;
+            }
+            this.xlsxExporting = true;
+            try {
+                await this.loadScript("https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js");
+                const XLSX = window.XLSX;
+
+                const wb = XLSX.utils.book_new();
+                wb.Props = {
+                    Title: "Network Infrastructure Report",
+                    Subject: "Device Status",
+                    Author: "Uptime Kuma for SRTH",
+                    CreatedDate: new Date(),
+                };
+
+                // ── Helper ──────────────────────────────────────────────────
+                const tags = (r) =>
+                    (r.monitor.tags || []).map((t) => (t.value ? `${t.name}:${t.value}` : t.name)).join(" | ");
+
+                const scopeParts = [
+                    this.f.group
+                        ? `Group: ${(this.$root.monitorList[this.f.group] || {}).name || this.f.group}`
+                        : null,
+                    this.f.tag ? `Tag: ${this.f.tag}` : null,
+                    this.f.q ? `Search: "${this.f.q}"` : null,
+                    this.f.status !== "all" ? `Status filter: ${this.f.status}` : null,
+                ].filter(Boolean);
+                const scopeLabel = scopeParts.length ? scopeParts.join(" | ") : "All devices";
+
+                const ic = this.insightCards;
+                const avail   = ic.find((c) => c.key === "avail");
+                const latency = ic.find((c) => c.key === "latency");
+                const mttr    = ic.find((c) => c.key === "mttr");
+                const events  = ic.find((c) => c.key === "events");
+
+                // ── Sheet 1 : Summary ────────────────────────────────────────
+                const total = this.rows.length;
+                const summaryAoa = [
+                    // Report header
+                    [ "Network Infrastructure Report — SRTH" ],
+                    [],
+                    [ "Generated (UTC)",      new Date().toISOString() ],
+                    [ "Scope",                scopeLabel ],
+                    [ "Devices shown",        this.visibleRows.length ],
+                    [ "Total in scope",       total ],
+                    [],
+                    // Status summary
+                    [ "STATUS SUMMARY" ],
+                    [ "Status", "Count", "Share (%)" ],
+                    ...this.kpis.map((k) => [
+                        k.label,
+                        k.count,
+                        total > 0 ? +(( k.count / total ) * 100).toFixed(1) : 0,
+                    ]),
+                    [ "Total", total, 100 ],
+                    [],
+                    // Performance metrics
+                    [ "PERFORMANCE METRICS (current view)" ],
+                    [ "Metric", "Value", "Unit", "Trend vs previous hour" ],
+                    [ "Availability",  avail?.value  ?? "—", "",   avail?.sub   ?? "" ],
+                    [ "Avg latency",   latency?.value === "—" ? "—" : Number(latency?.value ?? "0"),
+                      latency?.unit ?? "ms",  latency?.sub  ?? "" ],
+                    [ "MTTR",          mttr?.value   ?? "—", "",   mttr?.sub    ?? "" ],
+                    [ "Events (1 h)",  Number(events?.value ?? 0), "", events?.sub ?? "" ],
+                ];
+                const sumWs = XLSX.utils.aoa_to_sheet(summaryAoa);
+                sumWs["!cols"] = [ { wch: 34 }, { wch: 22 }, { wch: 12 }, { wch: 38 } ];
+                XLSX.utils.book_append_sheet(wb, sumWs, this.L("Summary", "สรุป"));
+
+                // ── Sheet 2 : Device Inventory ───────────────────────────────
+                const devHeader = [
+                    "#",
+                    "Status",
+                    "Status Code",
+                    "Name",
+                    "IP Address",
+                    "Group",
+                    "Tags",
+                    "Uptime 24h (%)",
+                    "Latency (ms)",
+                    "Down for (min)",
+                    "Down for",
+                    "Last Heartbeat (UTC ISO 8601)",
+                    "Acknowledged by",
+                ];
+                const devAoa = [ devHeader ];
+                this.visibleRows.forEach((r, i) => {
+                    const beat = this.$root.lastHeartbeatList[r.id];
+                    const ack  = this.ackOf(r.id);
+                    devAoa.push([
+                        i + 1,
+                        r.statusText,
+                        r.statusKey.toUpperCase(),
+                        r.name,
+                        r.host || "",
+                        r.groupName || "",
+                        tags(r),
+                        r.uptime != null ? +(r.uptime * 100).toFixed(2) : "",
+                        r.ping    != null ? r.ping : "",
+                        r.downMins > 0   ? r.downMins : "",
+                        r.downFor || "",
+                        this.beatIso(beat && beat.time),
+                        ack ? ack.ackedBy : "",
+                    ]);
+                });
+                const devWs = XLSX.utils.aoa_to_sheet(devAoa);
+                devWs["!cols"] = [
+                    { wch: 5  },  // #
+                    { wch: 14 },  // Status
+                    { wch: 14 },  // Status Code
+                    { wch: 38 },  // Name
+                    { wch: 18 },  // IP Address
+                    { wch: 22 },  // Group
+                    { wch: 32 },  // Tags
+                    { wch: 15 },  // Uptime 24h (%)
+                    { wch: 14 },  // Latency (ms)
+                    { wch: 15 },  // Down for (min)
+                    { wch: 14 },  // Down for (text)
+                    { wch: 30 },  // Last Heartbeat
+                    { wch: 22 },  // Acknowledged by
+                ];
+                devWs["!freeze"] = { xSplit: 0, ySplit: 1 };
+                XLSX.utils.book_append_sheet(wb, devWs, this.L("Devices", "อุปกรณ์"));
+
+                // ── Sheet 3 : Active Alerts ──────────────────────────────────
+                const alertHeader = [
+                    "Priority",
+                    "Status Code",
+                    "Name",
+                    "IP Address",
+                    "Group",
+                    "Tags",
+                    "Down for (min)",
+                    "Down for",
+                    "Flap count (1 h)",
+                    "Acknowledged by",
+                    "Ack expires (UTC ISO 8601)",
+                    "Last Heartbeat (UTC ISO 8601)",
+                ];
+                const alertAoa = [ alertHeader ];
+                this.alerts.forEach((r, i) => {
+                    const beat = this.$root.lastHeartbeatList[r.id];
+                    const ack  = this.ackOf(r.id);
+                    alertAoa.push([
+                        i + 1,
+                        r.statusKey.toUpperCase(),
+                        r.name,
+                        r.host || "",
+                        r.groupName || "",
+                        tags(r),
+                        r.downMins > 0 ? r.downMins : "",
+                        r.downFor || "",
+                        this.flapOf(r.id) || "",
+                        ack ? ack.ackedBy : "",
+                        ack ? new Date(ack.expiresAt).toISOString() : "",
+                        this.beatIso(beat && beat.time),
+                    ]);
+                });
+                const alertWs = XLSX.utils.aoa_to_sheet(alertAoa);
+                alertWs["!cols"] = [
+                    { wch: 10 },  // Priority
+                    { wch: 14 },  // Status Code
+                    { wch: 38 },  // Name
+                    { wch: 18 },  // IP Address
+                    { wch: 22 },  // Group
+                    { wch: 32 },  // Tags
+                    { wch: 15 },  // Down for (min)
+                    { wch: 14 },  // Down for (text)
+                    { wch: 18 },  // Flap count
+                    { wch: 22 },  // Acknowledged by
+                    { wch: 30 },  // Ack expires
+                    { wch: 30 },  // Last Heartbeat
+                ];
+                alertWs["!freeze"] = { xSplit: 0, ySplit: 1 };
+                XLSX.utils.book_append_sheet(wb, alertWs, this.L("Alerts", "การแจ้งเตือน"));
+
+                // ── Download ─────────────────────────────────────────────────
+                XLSX.writeFile(wb, `network-report-${this.stampNow()}.xlsx`);
+            } catch (err) {
+                console.error("Excel export failed:", err);
+                try {
+                    this.$root.toastError(this.L("Excel export failed", "ส่งออก Excel ไม่สำเร็จ"));
+                } catch {
+                    // root not available
+                }
+            } finally {
+                this.xlsxExporting = false;
+            }
         },
     },
 };
@@ -1926,9 +2192,7 @@ export default {
 
 <style scoped>
 .network-dashboard {
-    padding-left: 1.5rem;
-    padding-right: 1.5rem;
-    padding-bottom: 2rem;
+    padding: 0 1.5rem 2rem;
 }
 
 .panel-title {
@@ -1961,7 +2225,7 @@ export default {
     font-size: 1.1rem;
 }
 .num {
-    font-size: 30px;
+    font-size: 1.875rem;
     font-weight: bold;
     display: block;
 }
