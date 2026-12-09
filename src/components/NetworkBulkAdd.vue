@@ -103,6 +103,12 @@
                 <button type="button" class="btn btn-sm btn-outline-secondary" @click="cfg.rules.push({ prefix: '', group: '', tags: '', types: '', community: '' })">
                     + {{ L("Add rule", "เพิ่มกฎ") }}
                 </button>
+                <label class="form-check mt-2 mb-0">
+                    <input v-model="cfg.onlyMatching" type="checkbox" class="form-check-input" />
+                    <span class="form-check-label small">
+                        {{ L("Only add devices whose IP matches a rule prefix (ignore all other IPs)", "เพิ่มเฉพาะอุปกรณ์ที่ IP ตรงกับ prefix ของกฎ (ข้าม IP อื่นทั้งหมด)") }}
+                    </span>
+                </label>
                 <div class="row g-2 mt-2">
                     <div class="col-md-4">
                         <label class="form-label small mb-1">{{ L("Default monitor types", "ชนิด monitor เริ่มต้น") }}</label>
@@ -240,6 +246,7 @@
                 <div class="d-flex flex-wrap gap-2 mb-3">
                     <span class="badge bg-primary fs-6">{{ L("To add", "จะเพิ่ม") }}: {{ toAdd.length }}</span>
                     <span class="badge bg-secondary fs-6">{{ L("Already exist (skipped)", "มีอยู่แล้ว (ข้าม)") }}: {{ existingCount }}</span>
+                    <span v-if="plan.filtered" class="badge bg-warning text-dark fs-6">{{ L("Outside rule prefixes (ignored)", "นอก prefix ของกฎ (ไม่นำมา)") }}: {{ plan.filtered }}</span>
                     <span v-if="plan.dupSkipped" class="badge bg-secondary fs-6">{{ L("Duplicate lines", "บรรทัดซ้ำ") }}: {{ plan.dupSkipped }}</span>
                     <span v-if="parsed.errors.length" class="badge bg-danger fs-6">{{ L("Invalid", "ไม่ถูกต้อง") }}: {{ parsed.errors.length }}</span>
                     <span v-if="newGroups.length" class="badge bg-info text-dark fs-6">{{ L("New groups", "กลุ่มใหม่") }}: {{ newGroups.join(", ") }}</span>
@@ -709,7 +716,7 @@ function ipKey(ip) {
  * @param {object} cfg settings (cfg.presets[type] = preset values)
  * @param {Set<string>} existing keys of the monitors that already exist (existingKeysOf)
  * @param {{FIELDS: object[], isVisible: Function}} S schema
- * @returns {{items: object[], dupSkipped: number, dupReplaced: string[]}} plan
+ * @returns {{items: object[], dupSkipped: number, dupReplaced: string[], filtered: number}} plan
  */
 function buildItems(hosts, cfg, existing, S) {
     const byIp = new Map();
@@ -727,8 +734,15 @@ function buildItems(hosts, cfg, existing, S) {
         }
         byIp.set(k, h);
     }
-    const list = [ ...byIp.values() ].sort((a, b) => ipKey(a.ip) - ipKey(b.ip) || a.name.localeCompare(b.name, undefined, { numeric: true }));
     const rules = (cfg.rules || []).map((r) => ({ ...r, p: normPrefix(r.prefix) })).filter((r) => r.p);
+    let list = [ ...byIp.values() ].sort((a, b) => ipKey(a.ip) - ipKey(b.ip) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+    // "Only add devices that match a rule": hosts outside every rule prefix are dropped from the plan
+    let filtered = 0;
+    if (cfg.onlyMatching && rules.length) {
+        const before = list.length;
+        list = list.filter((h) => rules.some((r) => h.ip.startsWith(r.p)));
+        filtered = before - list.length;
+    }
     const defaultTypes = parseTypes(cfg.defaultTypes);
     const formats = String(cfg.tagFormats || "").split(",").map((s) => s.trim()).filter(Boolean);
     const items = [];
@@ -822,7 +836,7 @@ function buildItems(hosts, cfg, existing, S) {
             });
         }
     }
-    return { items, dupSkipped, dupReplaced };
+    return { items, dupSkipped, dupReplaced, filtered };
 }
 
 /**
@@ -845,6 +859,7 @@ function csvCell(v) {
 function defaultCfg() {
     return {
         defaultTypes: "ping",
+        onlyMatching: true,
         rules: [ { prefix: "192.168.200.", group: "Switch", tags: "switch", types: "ping", community: "" } ],
         groupBy: "hostgroups",
         fixedGroup: "",
@@ -927,7 +942,7 @@ export default {
             notificationIds,
             allTags: [],
             error: "",
-            plan: { items: [], dupSkipped: 0, dupReplaced: [] },
+            plan: { items: [], dupSkipped: 0, dupReplaced: [], filtered: 0 },
             done: 0,
             saved: 0,
             failed: 0,
@@ -1071,6 +1086,9 @@ export default {
                     if (typeof s[k] === "string") {
                         d[k] = s[k];
                     }
+                }
+                if (typeof s.onlyMatching === "boolean") {
+                    d.onlyMatching = s.onlyMatching;
                 }
                 for (const [ t ] of TYPE_LIST) {
                     Object.assign(d.presets[t], (s.presets && s.presets[t]) || {});
@@ -1283,7 +1301,9 @@ export default {
                 return;
             }
             if (plan.items.length === 0) {
-                this.error = this.L("No valid device found in the text.", "ไม่พบอุปกรณ์ที่ใช้ได้ในข้อความ");
+                this.error = plan.filtered
+                    ? this.L("No device matches any rule prefix.", "ไม่มีอุปกรณ์ที่ IP ตรงกับ prefix ของกฎเลย")
+                    : this.L("No valid device found in the text.", "ไม่พบอุปกรณ์ที่ใช้ได้ในข้อความ");
                 this.step = "form";
                 return;
             }
