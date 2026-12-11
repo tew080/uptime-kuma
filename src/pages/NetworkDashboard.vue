@@ -8,29 +8,19 @@
                     <span class="led" :class="'led-' + liveState.led"></span>{{ liveState.label }}
                 </span>
                 <span class="ms-2">
-                    {{ L(`Showing ${visibleRows.length} of ${rows.length} devices`, `แสดง ${visibleRows.length} จาก ${rows.length} อุปกรณ์`) }}
+                    {{ L("Showing", "แสดง") }} {{ visibleRows.length }} / {{ rows.length }}
+                    {{ L("devices", "อุปกรณ์") }}
                 </span>
                 <router-link to="/add" class="btn btn-primary ms-3">
                     <font-awesome-icon icon="plus" />
                     {{ $t("Add New Monitor") }}
                 </router-link>
-                <div class="dropdown ms-2">
-                    <button class="btn btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
-                        {{ L("More actions", "ตัวเลือกอื่น") }}
-                    </button>
-                    <ul class="dropdown-menu dropdown-menu-end">
-                        <li>
-                            <router-link :to="{ path: '/add', query: { mode: 'bulk' } }" class="dropdown-item">
-                                {{ L("Add several monitors", "เพิ่มหลายมอนิเตอร์พร้อมกัน") }}
-                            </router-link>
-                        </li>
-                        <li>
-                            <button type="button" class="dropdown-item" @click="openBulk(null)">
-                                {{ L("Edit settings in bulk", "แก้ไขการตั้งค่าหลายอุปกรณ์พร้อมกัน") }}
-                            </button>
-                        </li>
-                    </ul>
-                </div>
+                <router-link :to="{ path: '/add', query: { mode: 'bulk' } }" class="btn btn-primary ms-2">
+                    {{ L("Add many", "เพิ่มหลายตัว") }}
+                </router-link>
+                <button type="button" class="btn btn-primary ms-2" @click="openBulk(null)">
+                    {{ L("Bulk settings", "ตั้งค่าแบบกลุ่ม") }}
+                </button>
             </div>
         </div>
 
@@ -53,28 +43,24 @@
         <!-- Correlated outage: many devices down at once usually means the monitoring side / uplink, not the devices -->
         <div v-if="massOutage" class="alert alert-danger d-flex flex-wrap align-items-center gap-2 py-2" role="alert">
             <div class="flex-grow-1">
-                <strong>{{ L("Probably a monitoring-server or uplink problem, not the devices", "น่าจะเป็นปัญหาที่เซิร์ฟเวอร์มอนิเตอร์หรือ uplink ไม่ใช่ที่ตัวอุปกรณ์") }}</strong>
+                <strong>{{ L("Possible monitoring-side or uplink failure", "อาจเป็นปัญหาฝั่ง monitoring หรือ uplink") }}</strong>
                 <div class="small">
                     {{
                         L(
-                            `${counts.down} of ${activeCount} devices (${downPct}%) went down at the same time in this view. Check the network connection and gateway of the Kuma server before checking devices one by one.`,
-                            `อุปกรณ์ล่มพร้อมกัน ${counts.down} จาก ${activeCount} (${downPct}%) ในมุมมองนี้ ให้ตรวจการเชื่อมต่อเครือข่ายและ gateway ของเซิร์ฟเวอร์ Kuma ก่อน แล้วค่อยตรวจทีละอุปกรณ์`
+                            `${counts.down} of ${activeCount} devices (${downPct}%) are down at the same time in the current scope. Check the Kuma server network / gateway before investigating devices one by one.`,
+                            `อุปกรณ์ล่มพร้อมกัน ${counts.down} จาก ${activeCount} (${downPct}%) ในขอบเขตที่เลือก ควรตรวจเครือข่าย/gateway ของเซิร์ฟเวอร์ Kuma ก่อนไล่ตรวจรายตัว`
                         )
                     }}
                 </div>
             </div>
             <button type="button" class="btn btn-sm btn-outline-secondary" @click="outageExpanded = !outageExpanded">
-                {{ outageExpanded ? L("Hide per-device alerts", "ซ่อนรายการแจ้งเตือนรายอุปกรณ์") : L("Show per-device alerts", "แสดงรายการแจ้งเตือนรายอุปกรณ์") }}
+                {{ outageExpanded ? L("Hide individual alerts", "ซ่อนรายตัว") : L("Show individual alerts", "แสดงรายตัว") }}
             </button>
         </div>
 
         <!-- KPI cards (same figures as the original Quick Stats, scoped to the current group / tag filter) -->
         <div class="shadow-box big-padding mb-3 has-info">
             <InfoTip class="nd-info-corner" :title="info.status.title" :text="info.status.text" :label="L('Explanation', 'คำอธิบาย')" />
-            <div class="headline" :class="'headline-' + headline.tone" role="status">
-                <span class="led" :class="'led-' + headline.led"></span>
-                <span>{{ headline.text }}</span>
-            </div>
             <div class="row g-2 text-center">
                 <div v-for="k in kpis" :key="k.key" class="col-6 col-md-4 col-xl-2">
                     <div
@@ -82,7 +68,7 @@
                         :class="{ active: f.status === k.key }"
                         role="button"
                         tabindex="0"
-                        :title="L('Click to show only this status in the list below', 'คลิกเพื่อแสดงเฉพาะสถานะนี้ในรายการด้านล่าง')"
+                        :title="L('Click to filter', 'คลิกเพื่อกรอง')"
                         @click="toggleStatus(k.key)"
                         @keydown.enter="toggleStatus(k.key)"
                     >
@@ -104,6 +90,133 @@
                                 <path :d="c.spark" />
                             </svg>
                             <div class="insight-sub" :class="c.subClass">{{ c.sub }}</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Overview charts -->
+        <div class="row g-3 mb-3">
+            <!-- Donut -->
+            <div class="col-12 col-lg-4 col-xxl-3">
+                <div class="shadow-box big-padding h-100 has-info">
+                    <InfoTip class="nd-info-corner" :title="info.donut.title" :text="info.donut.text" :label="L('Explanation', 'คำอธิบาย')" />
+                    <h5 class="panel-title">{{ L("Status overview", "ภาพรวมสถานะ") }}</h5>
+                    <div class="d-flex align-items-center gap-3 flex-wrap justify-content-center">
+                        <div class="donut-wrap">
+                            <svg viewBox="0 0 36 36" class="donut" role="img" :aria-label="L('Status overview', 'ภาพรวมสถานะ')">
+                                <circle class="donut-ring" cx="18" cy="18" r="15.9155" fill="none" stroke-width="4" />
+                                <circle
+                                    v-for="seg in donutSegments"
+                                    :key="seg.key"
+                                    cx="18"
+                                    cy="18"
+                                    r="15.9155"
+                                    fill="none"
+                                    stroke-width="4"
+                                    :style="{ stroke: seg.color }"
+                                    :stroke-dasharray="seg.dash"
+                                    :stroke-dashoffset="seg.offset"
+                                />
+                            </svg>
+                            <div class="donut-center">
+                                <div class="donut-num">{{ availabilityText }}</div>
+                                <div class="donut-label">{{ L("Online", "ออนไลน์") }}</div>
+                            </div>
+                        </div>
+                        <ul class="legend list-unstyled mb-0">
+                            <li
+                                v-for="k in kpis"
+                                :key="k.key"
+                                role="button"
+                                tabindex="0"
+                                @click="toggleStatus(k.key)"
+                                @keydown.enter="toggleStatus(k.key)"
+                            >
+                                <span class="dot" :style="{ background: colors[k.key] }"></span>
+                                <span class="legend-label">{{ k.label }}</span>
+                                <span class="legend-count">{{ k.count }}</span>
+                            </li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Trend -->
+            <div class="col-12 col-lg-8 col-xxl-5">
+                <div class="shadow-box big-padding h-100 has-info">
+                    <InfoTip class="nd-info-corner" :title="info.trend.title" :text="info.trend.text" :label="L('Explanation', 'คำอธิบาย')" />
+                    <h5 class="panel-title">
+                        {{ L("Status trend", "แนวโน้มสถานะ") }}
+                        <small class="text-secondary">({{ L("last 2 hours", "2 ชั่วโมงล่าสุด") }})</small>
+                    </h5>
+                    <svg viewBox="0 0 400 130" class="trend" preserveAspectRatio="none" role="img">
+                        <line x1="0" y1="110" x2="400" y2="110" class="axis" />
+                        <line x1="0" y1="10" x2="400" y2="10" class="axis dashed" />
+                        <g v-for="bar in trendBars" :key="bar.i">
+                            <rect
+                                v-for="seg in bar.segs"
+                                :key="seg.key"
+                                :x="bar.x"
+                                :y="seg.y"
+                                :width="bar.w"
+                                :height="seg.h"
+                                :style="{ fill: seg.color }"
+                            />
+                            <rect :x="bar.x" y="0" :width="bar.w" height="110" class="hit">
+                                <title>{{ bar.title }}</title>
+                            </rect>
+                        </g>
+                    </svg>
+                    <div class="d-flex justify-content-between small text-secondary">
+                        <span>{{ trendStartLabel }}</span>
+                        <span>max {{ trend.max }}</span>
+                        <span>{{ trendEndLabel }}</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- By site (tag) / group -->
+            <div class="col-12 col-xxl-4">
+                <div class="shadow-box big-padding h-100 has-info">
+                    <InfoTip class="nd-info-corner" :title="info.breakdown.title" :text="info.breakdown.text" :label="L('Explanation', 'คำอธิบาย')" />
+                    <div class="d-flex align-items-center justify-content-between mb-3 gap-2 info-gap">
+                        <h5 class="panel-title mb-0">
+                            {{ bdMode === "group" ? L("By group", "ภาพรวมตามกลุ่ม") : L("By site / tag", "ภาพรวมตามไซต์ / แท็ก") }}
+                        </h5>
+                        <div v-if="hasGroups" class="btn-group btn-group-sm" role="group">
+                            <button type="button" class="btn btn-normal" :class="{ active: bdMode === 'tag' }" @click="breakdownMode = 'tag'">
+                                {{ L("Tag", "แท็ก") }}
+                            </button>
+                            <button type="button" class="btn btn-normal" :class="{ active: bdMode === 'group' }" @click="breakdownMode = 'group'">
+                                {{ L("Group", "กลุ่ม") }}
+                            </button>
+                        </div>
+                    </div>
+                    <div v-if="breakdownRows.length === 0" class="text-secondary">{{ L("No data", "ไม่มีข้อมูล") }}</div>
+                    <div class="group-list">
+                        <div
+                            v-for="g in breakdownRows"
+                            :key="g.key"
+                            class="group-row"
+                            role="button"
+                            tabindex="0"
+                            @click="pickBreakdown(g)"
+                            @keydown.enter="pickBreakdown(g)"
+                        >
+                            <div class="group-name" :title="g.name">{{ g.name }}</div>
+                            <div class="group-bar">
+                                <span
+                                    v-for="seg in g.segs"
+                                    :key="seg.key"
+                                    :style="{ width: seg.pct + '%', background: seg.color }"
+                                    :title="seg.label + ': ' + seg.count"
+                                ></span>
+                            </div>
+                            <div class="group-total" :title="g.down > 0 ? g.down + ' / ' + g.total : String(g.total)">
+                                <span v-if="g.down > 0" class="text-danger">{{ g.down }}/</span>{{ g.total }}
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -135,24 +248,24 @@
                     </div>
                     <template v-if="alertFilter === 'acked' ? ackedRows.length > 0 : alerts.length > 0 && !alertsCollapsed">
                         <button v-if="alertsView.length > alertLimit" type="button" class="btn btn-sm btn-outline-secondary" @click="alertsExpanded = !alertsExpanded">
-                            {{ alertsExpanded ? L("Show fewer", "แสดงน้อยลง") : L("Show all", "แสดงทั้งหมด") + " (" + alertsView.length + ")" }}
+                            {{ alertsExpanded ? L("Show top only", "แสดงเฉพาะอันดับต้น") : L("Show all", "แสดงทั้งหมด") + " (" + alertsView.length + ")" }}
                         </button>
                         <button v-if="alertFilter !== 'acked'" type="button" class="btn btn-sm btn-outline-secondary" :class="{ active: f.status === 'down' }" @click="toggleStatus('down')">
-                            {{ L("Show only down devices below", "แสดงเฉพาะอุปกรณ์ที่ล่มในรายการด้านล่าง") }}
+                            {{ L("Filter list below", "กรองรายการด้านล่าง") }}
                         </button>
                     </template>
                 </div>
             </div>
             <div v-if="alertFilter !== 'acked' && alerts.length === 0" class="text-secondary d-flex align-items-center gap-2">
-                <span class="led led-primary"></span>{{ L("No device is down or retrying right now", "ขณะนี้ไม่มีอุปกรณ์ที่ล่มหรือกำลังตรวจซ้ำ") }}
+                <span class="led led-primary"></span>{{ L("No active alerts", "ไม่มีการแจ้งเตือน") }}
             </div>
             <div v-else-if="alertFilter !== 'acked' && alertsCollapsed" class="text-secondary d-flex flex-wrap align-items-center gap-2">
-                <span>{{ L("Per-device alerts are hidden because many devices are down at once.", "ซ่อนรายการแจ้งเตือนรายอุปกรณ์ไว้ เพราะอุปกรณ์ล่มพร้อมกันจำนวนมาก") }}</span>
-                <button type="button" class="btn btn-sm btn-outline-secondary" @click="outageExpanded = true">{{ L("Show per-device alerts", "แสดงรายการแจ้งเตือนรายอุปกรณ์") }}</button>
+                <span>{{ L("Individual alerts are hidden because of the wide-scale outage.", "ซ่อนรายตัวเพราะล่มพร้อมกันเป็นวงกว้าง") }}</span>
+                <button type="button" class="btn btn-sm btn-outline-secondary" @click="outageExpanded = true">{{ L("Show individual alerts", "แสดงรายตัว") }}</button>
             </div>
             <div v-else class="alert-grid" :class="{ wide: alertFilter === 'acked' }">
                 <div v-if="shownAlerts.length === 0" class="text-secondary">
-                    {{ alertFilter === "acked" ? L("No device has been acknowledged yet", "ยังไม่มีอุปกรณ์ที่ถูกกดรับทราบ") : L("All current alerts have been acknowledged", "การแจ้งเตือนที่ค้างอยู่ทั้งหมดถูกรับทราบแล้ว") }}
+                    {{ alertFilter === "acked" ? L("No acknowledged devices", "ยังไม่มีอุปกรณ์ที่รับทราบ") : L("All alerts are acknowledged", "ทุกการแจ้งเตือนรับทราบแล้ว") }}
                 </div>
                 <div
                     v-for="r in shownAlerts"
@@ -172,150 +285,6 @@
                     <span class="text-secondary ms-auto text-nowrap">
                         {{ alertFilter === "acked" ? ackSummary(r.id) : r.statusKey === "down" ? r.downFor : r.statusText }}
                     </span>
-                </div>
-            </div>
-        </div>
-
-        <!-- Overview charts -->
-        <div class="row g-3 mb-3">
-            <!-- Trend -->
-            <div class="col-12 col-lg-7 col-xl-8">
-                <div class="shadow-box big-padding h-100 has-info">
-                    <InfoTip class="nd-info-corner" :title="info.trend.title" :text="info.trend.text" :label="L('Explanation', 'คำอธิบาย')" />
-                    <h5 class="panel-title">
-                        {{ L("Devices by status over time", "จำนวนอุปกรณ์ตามสถานะย้อนหลัง") }}
-                        <small class="text-secondary">({{ L("last 2 hours", "2 ชั่วโมงล่าสุด") }})</small>
-                    </h5>
-                    <svg viewBox="0 0 400 130" class="trend" preserveAspectRatio="none" role="img">
-                        <line x1="0" y1="110" x2="400" y2="110" class="axis" />
-                        <line x1="0" y1="10" x2="400" y2="10" class="axis dashed" />
-                        <g v-for="bar in trendBars" :key="bar.i">
-                            <rect
-                                v-for="seg in bar.segs"
-                                :key="seg.key"
-                                :x="bar.x"
-                                :y="seg.y"
-                                :width="bar.w"
-                                :height="seg.h"
-                                :style="{ fill: seg.color }"
-                            />
-                            <rect :x="bar.x" y="0" :width="bar.w" height="110" class="hit">
-                                <title>{{ bar.title }}</title>
-                            </rect>
-                        </g>
-                    </svg>
-                    <div class="d-flex justify-content-between small text-secondary">
-                        <span>{{ trendStartLabel }}</span>
-                        <span>{{ L(`Top of chart = ${trend.max} devices`, `ขอบบนของกราฟ = ${trend.max} อุปกรณ์`) }}</span>
-                        <span>{{ trendEndLabel }}</span>
-                    </div>
-                </div>
-            </div>
-
-            <!-- By site (tag) / group -->
-            <div class="col-12 col-lg-5 col-xl-4">
-                <div class="shadow-box big-padding h-100 has-info">
-                    <InfoTip class="nd-info-corner" :title="info.breakdown.title" :text="info.breakdown.text" :label="L('Explanation', 'คำอธิบาย')" />
-                    <div class="d-flex align-items-center justify-content-between mb-3 gap-2 info-gap">
-                        <h5 class="panel-title mb-0">
-                            {{ bdMode === "group" ? L("By group", "ภาพรวมตามกลุ่ม") : L("By site / tag", "ภาพรวมตามไซต์ / แท็ก") }}
-                        </h5>
-                        <div v-if="hasGroups" class="btn-group btn-group-sm" role="group">
-                            <button type="button" class="btn btn-normal" :class="{ active: bdMode === 'tag' }" @click="breakdownMode = 'tag'">
-                                {{ L("Tag", "แท็ก") }}
-                            </button>
-                            <button type="button" class="btn btn-normal" :class="{ active: bdMode === 'group' }" @click="breakdownMode = 'group'">
-                                {{ L("Group", "กลุ่ม") }}
-                            </button>
-                        </div>
-                    </div>
-                    <div v-if="breakdownRows.length === 0" class="text-secondary">{{ L("No devices in this view", "ไม่มีอุปกรณ์ในมุมมองนี้") }}</div>
-                    <div class="group-list">
-                        <div
-                            v-for="g in breakdownRows"
-                            :key="g.key"
-                            class="group-row"
-                            role="button"
-                            tabindex="0"
-                            @click="pickBreakdown(g)"
-                            @keydown.enter="pickBreakdown(g)"
-                        >
-                            <div class="group-name" :title="g.name">{{ g.name }}</div>
-                            <div class="group-bar">
-                                <span
-                                    v-for="seg in g.segs"
-                                    :key="seg.key"
-                                    :style="{ width: seg.pct + '%', background: seg.color }"
-                                    :title="seg.label + ': ' + seg.count"
-                                ></span>
-                            </div>
-                            <div class="group-total" :title="g.down > 0 ? g.down + ' / ' + g.total : String(g.total)">
-                                <span v-if="g.down > 0" class="text-danger">{{ g.down }}/</span>{{ g.total }}
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- Performance & reliability summaries -->
-        <div class="row g-3 mb-3">
-            <div class="col-12 col-lg-4">
-                <div class="shadow-box big-padding h-100 has-info">
-                    <InfoTip class="nd-info-corner" :title="info.latency.title" :text="info.latency.text" :label="L('Explanation', 'คำอธิบาย')" />
-                    <h5 class="panel-title">{{ L("Latency distribution", "การกระจายของความหน่วง") }}</h5>
-                    <div v-if="latencyTotal === 0" class="text-secondary">{{ L("No online device has a ping value yet", "ยังไม่มีอุปกรณ์ออนไลน์ที่มีค่า ping") }}</div>
-                    <div v-else>
-                        <div v-for="b in latencyBuckets" :key="b.label" class="hist-row">
-                            <span class="hist-label">{{ b.label }} ms</span>
-                            <span class="hist-track"><span class="hist-fill" :style="{ width: b.pct + '%', background: b.color }"></span></span>
-                            <span class="hist-n">{{ b.n }}</span>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="col-12 col-md-6 col-lg-4">
-                <div class="shadow-box big-padding h-100 has-info">
-                    <InfoTip class="nd-info-corner" :title="info.slowest.title" :text="info.slowest.text" :label="L('Explanation', 'คำอธิบาย')" />
-                    <h5 class="panel-title">{{ L("Highest latency", "อุปกรณ์ที่ตอบสนองช้าที่สุด") }}</h5>
-                    <div v-if="slowest.length === 0" class="text-secondary">{{ L("No online device has a ping value yet", "ยังไม่มีอุปกรณ์ออนไลน์ที่มีค่า ping") }}</div>
-                    <div
-                        v-for="r in slowest"
-                        :key="r.id"
-                        class="rank-row"
-                        role="button"
-                        tabindex="0"
-                        @click="openSwitch(r.id)"
-                        @keydown.enter="openSwitch(r.id)"
-                    >
-                        <span class="rank-name" :title="r.name">{{ r.displayName }}</span>
-                        <span class="rank-track"><span class="rank-fill" :style="{ width: r.pct + '%', background: r.color }"></span></span>
-                        <span class="rank-val">{{ r.ping }} ms</span>
-                    </div>
-                </div>
-            </div>
-
-            <div class="col-12 col-md-6 col-lg-4">
-                <div class="shadow-box big-padding h-100 has-info">
-                    <InfoTip class="nd-info-corner" :title="info.reliable.title" :text="info.reliable.text" :label="L('Explanation', 'คำอธิบาย')" />
-                    <h5 class="panel-title">{{ L("Lowest uptime (24 h)", "Uptime ต่ำสุด (24 ชม.)") }}</h5>
-                    <div v-if="leastReliable.length === 0" class="text-secondary d-flex align-items-center gap-2">
-                        <span class="led led-primary"></span>{{ L("Every device has 99.99% uptime or better over 24 h", "ทุกอุปกรณ์มี uptime 24 ชม. ตั้งแต่ 99.99% ขึ้นไป") }}
-                    </div>
-                    <div
-                        v-for="r in leastReliable"
-                        :key="r.id"
-                        class="rank-row plain"
-                        role="button"
-                        tabindex="0"
-                        @click="openSwitch(r.id)"
-                        @keydown.enter="openSwitch(r.id)"
-                    >
-                        <span class="rank-name" :title="r.name">{{ r.displayName }}</span>
-                        <span class="rank-flag"><span v-if="r.flap" class="badge bg-warning text-dark flap" :title="flapTitle(r.id)">⚡{{ r.flap }}/h</span></span>
-                        <span class="rank-val" :class="r.cls">{{ r.text }}</span>
-                    </div>
                 </div>
             </div>
         </div>
@@ -343,14 +312,14 @@
                     <input v-model="f.q" type="search" class="form-control" :placeholder="L('e.g. 192.168.200 or CORE', 'เช่น 192.168.200 หรือ CORE')" />
                 </div>
                 <div class="col-6 col-md-3 col-xl-1">
-                    <label class="form-label small mb-1">{{ L("Sort by", "เรียงตาม") }}</label>
+                    <label class="form-label small mb-1">{{ L("Sort", "เรียง") }}</label>
                     <select v-model="f.sort" class="form-select">
                         <option value="status">{{ L("Status", "สถานะ") }}</option>
                         <option value="name">{{ L("Name", "ชื่อ") }}</option>
                         <option value="ip">IP</option>
                         <option value="group">{{ L("Group", "กลุ่ม") }}</option>
                         <option value="uptime">Uptime 24h</option>
-                        <option value="latency">{{ L("Latency", "ความหน่วง") }}</option>
+                        <option value="latency">{{ L("Latency", "หน่วงเวลา") }}</option>
                     </select>
                 </div>
                 <div class="col-6 col-md-3 col-xl-2 d-flex gap-2">
@@ -361,10 +330,20 @@
                         <button type="button" class="btn btn-normal" :class="{ active: f.view === 'table' }" @click="f.view = 'table'">
                             {{ L("Table", "ตาราง") }}
                         </button>
+                        <button type="button" class="btn btn-normal" :class="{ active: f.view === 'map' }" @click="f.view = 'map'">
+                            {{ L("Map", "แผนที่") }}
+                        </button>
                     </div>
                 </div>
             </div>
             <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+                <router-link
+                    class="btn btn-sm btn-outline-primary"
+                    :to="{ path: '/network/map', query: currentQuery }"
+                    :title="L('Open full-screen map', 'เปิดแผนที่เต็มจอ')"
+                >
+                    {{ L("Open full-screen map", "เปิดแผนที่เต็มจอ") }}
+                </router-link>
                 <button v-if="isFiltered" type="button" class="btn btn-sm btn-outline-secondary" @click="clearFilters">
                     {{ L("Clear filters", "ล้างตัวกรอง") }}
                 </button>
@@ -376,36 +355,18 @@
                         {{ L("Compact", "กะทัดรัด") }}
                     </button>
                 </div>
-                <div class="btn-group btn-group-sm" role="group" :aria-label="L('Export', 'ส่งออก')">
-                    <button
-                        type="button"
-                        class="btn btn-outline-secondary"
-                        :disabled="visibleRows.length === 0"
-                        @click="exportCsv"
-                    >
-                        {{ L("Export CSV", "ส่งออก CSV") }}
-                    </button>
-                    <button
-                        type="button"
-                        class="btn btn-outline-secondary"
-                        :disabled="visibleRows.length === 0 || xlsxExporting"
-                        @click="exportXlsx"
-                    >
-                        <span
-                            v-if="xlsxExporting"
-                            class="spinner-border spinner-border-sm me-1"
-                            role="status"
-                            aria-hidden="true"
-                        ></span>
-                        {{ L("Export Excel", "ส่งออก Excel") }}
-                    </button>
-                </div>
+                <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="visibleRows.length === 0" @click="exportCsv">
+                    {{ L("Export CSV", "ส่งออก CSV") }}
+                </button>
             </div>
         </div>
 
+        <!-- Topology map (uses the group / tag / search scope; the status filter does not apply to it) -->
+        <NetworkTopologyMap v-if="f.view === 'map'" :rows="rows" />
+
         <!-- Empty state -->
-        <div v-if="visibleRows.length === 0" class="shadow-box big-padding text-center text-secondary">
-            {{ rows.length === 0 && !isFiltered ? L("No monitors yet. Add a device to start monitoring.", "ยังไม่มีมอนิเตอร์ เพิ่มอุปกรณ์เพื่อเริ่มตรวจสอบ") : L("No device matches the filters. Try clearing them.", "ไม่พบอุปกรณ์ที่ตรงกับตัวกรอง ลองล้างตัวกรอง") }}
+        <div v-else-if="visibleRows.length === 0" class="shadow-box big-padding text-center text-secondary">
+            {{ rows.length === 0 && !isFiltered ? L("No monitors yet", "ยังไม่มีมอนิเตอร์") : L("No device matches the filters", "ไม่พบอุปกรณ์ตามตัวกรอง") }}
         </div>
 
         <!-- Tiles -->
@@ -446,15 +407,15 @@
         <!-- Table -->
         <template v-else>
             <div v-if="selectedRows.length" class="shadow-box big-padding mb-2 bulk-bar">
-                <span class="fw-semibold">{{ L(`${selectedRows.length} selected`, `เลือกแล้ว ${selectedRows.length} รายการ`) }}</span>
+                <span class="fw-semibold">{{ selectedRows.length }} {{ L("selected", "รายการที่เลือก") }}</span>
                 <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="bulkBusy || pausable.length === 0" @click="bulkPauseResume(true)">
-                    {{ L("Pause monitoring", "หยุดตรวจสอบชั่วคราว") }} ({{ pausable.length }})
+                    {{ L("Pause", "หยุดชั่วคราว") }} ({{ pausable.length }})
                 </button>
                 <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="bulkBusy || resumable.length === 0" @click="bulkPauseResume(false)">
-                    {{ L("Resume monitoring", "เริ่มตรวจสอบต่อ") }} ({{ resumable.length }})
+                    {{ L("Resume", "เปิดใช้งานต่อ") }} ({{ resumable.length }})
                 </button>
                 <button type="button" class="btn btn-sm btn-primary" :disabled="bulkBusy" @click="openBulk(selectedRows.map((r) => r.id))">
-                    {{ L("Edit settings…", "แก้ไขการตั้งค่า…") }}
+                    {{ L("Edit settings…", "ตั้งค่าที่เลือก…") }}
                 </button>
                 <span v-if="bulkBusy" class="text-secondary small">{{ bulkProgress }}</span>
                 <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" :disabled="bulkBusy" @click="selected = {}">
@@ -526,6 +487,7 @@ import Tag from "../components/Tag.vue";
 import HeartbeatBar from "../components/HeartbeatBar.vue";
 import Uptime from "../components/Uptime.vue";
 import NetworkBulkEdit from "../components/NetworkBulkEdit.vue";
+import NetworkTopologyMap from "../components/NetworkTopologyMap.vue";
 import { h } from "vue";
 import { UP, DOWN, PENDING, MAINTENANCE } from "../util.ts";
 
@@ -760,7 +722,7 @@ const InfoTip = {
 };
 
 export default {
-    components: { Tag, HeartbeatBar, Uptime, NetworkBulkEdit, InfoTip },
+    components: { Tag, HeartbeatBar, Uptime, NetworkBulkEdit, NetworkTopologyMap, InfoTip },
 
     data() {
         return {
@@ -784,7 +746,6 @@ export default {
             bulkBusy: false,
             bulkProgress: "",
             insight: { flap: {}, events: 0, mttrMs: null, resolvedN: 0 },
-            xlsxExporting: false,
         };
     },
 
@@ -904,25 +865,15 @@ export default {
             return c;
         },
 
-        /** Status names (Pending = check failed, still retrying, not yet counted as down) */
-        statusLabels() {
-            return {
-                up: this.$t("Up"),
-                down: this.$t("Down"),
-                pending: this.L("Pending (retrying)", "รอยืนยัน (ตรวจซ้ำ)"),
-                maintenance: this.$t("Maintenance"),
-                unknown: this.$t("Unknown"),
-                paused: this.$t("pauseDashboardHome"),
-            };
-        },
-
         kpis() {
-            return [ "up", "down", "pending", "maintenance", "unknown", "paused" ].map((key) => ({
-                key,
-                label: this.statusLabels[key],
-                count: this.counts[key],
-                color: BS_COLOR[key],
-            }));
+            return [
+                { key: "up", label: this.$t("Up") },
+                { key: "down", label: this.$t("Down") },
+                { key: "pending", label: this.$t("Pending") },
+                { key: "maintenance", label: this.$t("Maintenance") },
+                { key: "unknown", label: this.$t("Unknown") },
+                { key: "paused", label: this.$t("pauseDashboardHome") },
+            ].map((k) => ({ ...k, count: this.counts[k.key], color: BS_COLOR[k.key] }));
         },
 
         availabilityText() {
@@ -930,98 +881,24 @@ export default {
             return active > 0 ? Math.round((this.counts.up / active) * 100) + "%" : "—";
         },
 
-        /** One-sentence health summary shown at the top of the KPI card */
-        headline() {
-            const c = this.counts;
-            const act = this.activeCount;
-            if (this.rows.length === 0) {
-                return { tone: "idle", led: "secondary", text: this.L("No devices in this view", "ไม่มีอุปกรณ์ในมุมมองนี้") };
+        donutSegments() {
+            const total = this.rows.length;
+            if (total === 0) {
+                return [];
             }
-            if (act === 0) {
-                return { tone: "idle", led: "secondary", text: this.L("All devices in this view are paused, nothing is being monitored", "อุปกรณ์ทั้งหมดในมุมมองนี้ถูกหยุดชั่วคราว ไม่มีการตรวจสอบ") };
-            }
-            const flapN = Object.keys(this.insight.flap).length;
-            if (c.down > 0) {
-                let worst = null;
-                for (const r of this.rows) {
-                    if (r.statusKey === "down" && (!worst || r.downMins > worst.downMins)) {
-                        worst = r;
-                    }
+            const order = [ "down", "pending", "maintenance", "unknown", "paused", "up" ];
+            let acc = 0;
+            const out = [];
+            for (const key of order) {
+                const n = this.counts[key];
+                if (n === 0) {
+                    continue;
                 }
-                let text = this.L(`${c.down} of ${act} devices are down`, `ล่ม ${c.down} จาก ${act} อุปกรณ์`);
-                if (worst && worst.downFor) {
-                    text += this.L(` · longest: ${worst.displayName} (${worst.downFor})`, ` · นานสุด: ${worst.displayName} (${worst.downFor})`);
-                }
-                return { tone: "bad", led: "danger", text };
+                const pct = (n / total) * 100;
+                out.push({ key, color: COLORS[key], dash: `${pct} ${100 - pct}`, offset: 25 - acc });
+                acc += pct;
             }
-            const parts = [];
-            if (c.pending > 0) {
-                parts.push(this.L(`${c.pending} retrying a failed check`, `${c.pending} อุปกรณ์กำลังตรวจซ้ำหลังพบความผิดปกติ`));
-            }
-            if (flapN > 0) {
-                parts.push(this.L(`${flapN} flapping between up and down in the last hour`, `${flapN} อุปกรณ์สลับขึ้น-ลงบ่อยใน 1 ชม.ที่ผ่านมา`));
-            }
-            if (parts.length) {
-                return { tone: "warn", led: "warning", text: this.L("Worth checking: ", "ควรตรวจดู: ") + parts.join(" · ") };
-            }
-            return {
-                tone: "ok",
-                led: "primary",
-                text: this.L(`All normal · ${c.up} of ${act} devices online`, `ปกติทั้งหมด · ออนไลน์ ${c.up} จาก ${act} อุปกรณ์`),
-            };
-        },
-
-        /** Histogram of the current ping of online devices */
-        latencyBuckets() {
-            const edges = [ 10, 50, 100, 200 ];
-            const labels = [ "< 10", "10–50", "50–100", "100–200", "≥ 200" ];
-            const colors = [ COLORS.up, COLORS.up, COLORS.up, COLORS.pending, COLORS.down ];
-            const n = [ 0, 0, 0, 0, 0 ];
-            for (const r of this.rows) {
-                if (r.statusKey === "up" && r.ping != null) {
-                    const i = edges.findIndex((e) => r.ping < e);
-                    n[i === -1 ? edges.length : i]++;
-                }
-            }
-            const max = Math.max(1, ...n);
-            return labels.map((label, i) => ({ label, n: n[i], pct: (n[i] / max) * 100, color: colors[i] }));
-        },
-
-        latencyTotal() {
-            return this.latencyBuckets.reduce((a, b) => a + b.n, 0);
-        },
-
-        /** Top 5 slowest online devices */
-        slowest() {
-            const list = this.rows
-                .filter((r) => r.statusKey === "up" && r.ping != null)
-                .sort((a, b) => b.ping - a.ping || natural(a.name, b.name))
-                .slice(0, 5);
-            const max = list.length ? Math.max(list[0].ping, 1) : 1;
-            return list.map((r) => ({
-                id: r.id,
-                name: r.name,
-                displayName: r.displayName,
-                ping: r.ping,
-                pct: Math.max(4, (r.ping / max) * 100),
-                color: r.ping >= 200 ? COLORS.down : r.ping >= 100 ? COLORS.pending : COLORS.up,
-            }));
-        },
-
-        /** Top 5 devices with the lowest 24 h uptime (only those below 99.99%) */
-        leastReliable() {
-            return this.rows
-                .filter((r) => r.statusKey !== "paused" && r.uptime != null && r.uptime < 0.9999)
-                .sort((a, b) => a.uptime - b.uptime || natural(a.name, b.name))
-                .slice(0, 5)
-                .map((r) => ({
-                    id: r.id,
-                    name: r.name,
-                    displayName: r.displayName,
-                    flap: this.flapOf(r.id),
-                    text: (r.uptime * 100).toFixed(r.uptime >= 0.995 ? 2 : 1) + "%",
-                    cls: r.uptime < 0.95 ? "text-danger" : "text-warning",
-                }));
+            return out;
         },
 
         byGroup() {
@@ -1034,7 +911,7 @@ export default {
                 map.get(k)[r.statusKey]++;
             }
             const order = [ "down", "pending", "maintenance", "unknown", "paused", "up" ];
-            const labels = this.statusLabels;
+            const labels = { up: this.$t("Up"), down: this.$t("Down"), pending: this.$t("Pending"), maintenance: this.$t("Maintenance"), unknown: this.$t("Unknown"), paused: this.$t("pauseDashboardHome") };
             const arr = [];
             for (const [ id, c ] of map) {
                 const total = Object.values(c).reduce((a, b) => a + b, 0);
@@ -1073,7 +950,7 @@ export default {
                     x: i * w,
                     w: Math.max(w - 1, 1),
                     segs,
-                    title: `${time} ↑${bk.up} ↓${bk.down} ⚠${bk.pending} 🔧${bk.maintenance}`,
+                    title: `${time}  ↑${bk.up}  ↓${bk.down}  ⚠${bk.pending}  🔧${bk.maintenance}`,
                 };
             });
         },
@@ -1166,36 +1043,22 @@ export default {
                 status: {
                     title: L("Device status", "สถานะอุปกรณ์"),
                     text: L(
-                        "Number of devices per status for the current group / tag / search filter (group monitors are not counted).\nPending = a check failed and is being retried, so the device is not counted as down yet.\nClick a status to show only those devices in the list below; click again to clear.",
-                        "จำนวนอุปกรณ์ในแต่ละสถานะ ตามตัวกรองกลุ่ม/แท็ก/คำค้นที่เลือก (ไม่นับมอนิเตอร์ประเภท group)\nรอยืนยัน = ตรวจพบความผิดปกติและกำลังตรวจซ้ำ ยังไม่นับว่าล่ม\nคลิกที่สถานะเพื่อแสดงเฉพาะอุปกรณ์นั้นในรายการด้านล่าง คลิกซ้ำเพื่อล้าง"
+                        "Number of devices per status for the current group / tag / search filter (group monitors are not counted).\nClick a number to filter the list below; click again to clear.",
+                        "จำนวนอุปกรณ์ในแต่ละสถานะ ตามตัวกรองกลุ่ม/แท็ก/คำค้นที่เลือก (ไม่นับมอนิเตอร์ประเภท group)\nคลิกที่ตัวเลขเพื่อกรองรายการด้านล่าง คลิกซ้ำเพื่อล้าง"
                     ),
                 },
-                latency: {
-                    title: L("Latency distribution", "การกระจายของความหน่วง"),
+                donut: {
+                    title: L("Status overview", "ภาพรวมสถานะ"),
                     text: L(
-                        "Number of online devices per ping range, using the latest ping of each device.\nMost devices should be in the green bars; amber = 100-200 ms, red = 200 ms or more.",
-                        "จำนวนอุปกรณ์ออนไลน์ในแต่ละช่วง ping โดยใช้ค่า ping ล่าสุดของแต่ละอุปกรณ์\nส่วนใหญ่ควรอยู่ในแท่งสีเขียว สีเหลือง = 100-200 ms สีแดง = ตั้งแต่ 200 ms ขึ้นไป"
-                    ),
-                },
-                slowest: {
-                    title: L("Highest latency", "อุปกรณ์ที่ตอบสนองช้าที่สุด"),
-                    text: L(
-                        "The 5 online devices with the highest latest ping. Click a row to open the device.",
-                        "อุปกรณ์ออนไลน์ 5 อันดับแรกที่มี ping ล่าสุดสูงสุด คลิกแถวเพื่อเปิดดูอุปกรณ์"
-                    ),
-                },
-                reliable: {
-                    title: L("Lowest uptime (24 h)", "Uptime ต่ำสุด (24 ชม.)"),
-                    text: L(
-                        "The 5 devices with the lowest uptime over the last 24 hours (only those below 99.99%). Click a row to open the device.\n⚡ = switched between UP and DOWN several times in the last hour.",
-                        "อุปกรณ์ 5 อันดับแรกที่มี uptime ต่ำสุดใน 24 ชม.ที่ผ่านมา (เฉพาะที่ต่ำกว่า 99.99%) คลิกแถวเพื่อเปิดดูอุปกรณ์\n⚡ = สลับระหว่าง UP กับ DOWN หลายครั้งใน 1 ชม.ที่ผ่านมา"
+                        "Share of devices per status. The centre shows the percentage that is online.\nClick an entry on the right to filter.",
+                        "สัดส่วนอุปกรณ์ตามสถานะ ตัวเลขกลางวงคือเปอร์เซ็นต์ที่ออนไลน์\nคลิกรายการด้านขวาเพื่อกรอง"
                     ),
                 },
                 trend: {
-                    title: L("Devices by status over time", "จำนวนอุปกรณ์ตามสถานะย้อนหลัง"),
+                    title: L("Status trend", "แนวโน้มสถานะ"),
                     text: L(
-                        "How many devices were in each status over the last 2 hours (40 bars, 3 minutes each). The top of the chart equals the number of devices in the current view.\nBuilt from the heartbeats already loaded in the browser, with no extra database query. Hover a bar for the numbers.",
-                        "จำนวนอุปกรณ์ในแต่ละสถานะย้อนหลัง 2 ชม. (40 แท่ง แท่งละ 3 นาที) ขอบบนของกราฟเท่ากับจำนวนอุปกรณ์ในมุมมองปัจจุบัน\nคำนวณจากประวัติ heartbeat ที่เบราว์เซอร์โหลดไว้แล้ว ไม่ได้ดึงข้อมูลจากฐานข้อมูลเพิ่ม เลื่อนเมาส์บนแท่งเพื่อดูตัวเลข"
+                        "Devices per status over the last 2 hours (40 bars, 3 minutes each).\nBuilt from the heartbeats already loaded in the browser (no extra database query). Hover a bar for the numbers.",
+                        "จำนวนอุปกรณ์ในแต่ละสถานะย้อนหลัง 2 ชม. (40 แท่ง แท่งละ 3 นาที)\nคำนวณจากประวัติ heartbeat ที่เบราว์เซอร์โหลดไว้ ไม่ได้ query ฐานข้อมูลเพิ่ม เลื่อนเมาส์บนแท่งเพื่อดูตัวเลข"
                     ),
                 },
                 breakdown: {
@@ -1208,8 +1071,8 @@ export default {
                 alerts: {
                     title: L("Active alerts", "การแจ้งเตือนที่กำลังเกิดขึ้น"),
                     text: L(
-                        "Devices that are down or retrying a failed check, unacknowledged first, then the longest outage.\nAcknowledged = the Acknowledge button was pressed in Telegram (valid 7 days, or until the device is UP again). Cancel it in Telegram; the status here follows automatically.\nDuring a wide-scale outage the individual rows are hidden until you show them.",
-                        "อุปกรณ์ที่ล่มหรือกำลังตรวจซ้ำ เรียงที่ยังไม่รับทราบก่อน แล้วล่มนานสุด\nรับทราบ = กดปุ่มรับทราบใน Telegram (มีอายุ 7 วัน หรือจนอุปกรณ์กลับมา UP) ยกเลิกได้ใน Telegram และสถานะที่นี่จะเปลี่ยนตามอัตโนมัติ\nถ้าล่มพร้อมกันเป็นวงกว้าง รายตัวจะถูกซ่อนจนกดแสดง"
+                        "Devices that are down or pending, unacknowledged first, then the longest outage.\nAcknowledged = the Acknowledge button was pressed in Telegram (valid 7 days, or until the device is UP again). Cancel it in Telegram; the status here follows automatically.\nDuring a wide-scale outage the individual rows are hidden until you show them.",
+                        "อุปกรณ์ที่ล่มหรือรอดำเนินการ เรียงที่ยังไม่รับทราบก่อน แล้วล่มนานสุด\nรับทราบ = กดปุ่มรับทราบใน Telegram (มีอายุ 7 วัน หรือจนอุปกรณ์กลับมา UP) ยกเลิกได้ใน Telegram และสถานะที่นี่จะเปลี่ยนตามอัตโนมัติ\nถ้าล่มพร้อมกันเป็นวงกว้าง รายตัวจะถูกซ่อนจนกดแสดง"
                     ),
                 },
                 filters: {
@@ -1263,11 +1126,11 @@ export default {
                 return {
                     key: "offline",
                     led: "danger",
-                    label: this.L("Server disconnected", "ขาดการเชื่อมต่อกับเซิร์ฟเวอร์"),
+                    label: this.L("Disconnected", "ขาดการเชื่อมต่อ"),
                     title: "",
                     detail: this.L(
-                        "Lost connection to the Kuma server. The data below has stopped updating and may be out of date.",
-                        "ขาดการเชื่อมต่อกับเซิร์ฟเวอร์ Kuma ข้อมูลด้านล่างหยุดอัปเดตและอาจไม่ตรงกับสถานะจริง"
+                        "Lost connection to the Kuma server. Everything below is frozen and may be out of date.",
+                        "ขาดการเชื่อมต่อกับเซิร์ฟเวอร์ Kuma ข้อมูลด้านล่างหยุดอัปเดตและอาจไม่เป็นปัจจุบัน"
                     ),
                 };
             }
@@ -1277,18 +1140,18 @@ export default {
                 return {
                     key: "stale",
                     led: "warning",
-                    label: this.L("Data not updating", "ข้อมูลไม่อัปเดต") + " · " + age,
+                    label: this.L("Stale data", "ข้อมูลค้าง") + " · " + age,
                     title: "",
                     detail: this.L(
-                        `No new heartbeat for ${age}. The monitoring server may have stalled, so do not rely on the figures below.`,
-                        `ไม่มี heartbeat ใหม่เข้ามานาน ${age} เซิร์ฟเวอร์มอนิเตอร์อาจหยุดทำงาน จึงไม่ควรใช้ตัวเลขด้านล่างเป็นข้อมูลตัดสินใจ`
+                        `No new heartbeat for ${age}. The monitoring server may be stalled; do not trust the figures below.`,
+                        `ไม่มี heartbeat ใหม่มา ${age} เซิร์ฟเวอร์ monitoring อาจค้าง อย่าเชื่อตัวเลขด้านล่าง`
                     ),
                 };
             }
             return {
                 key: "live",
                 led: "primary",
-                label: last != null ? this.L("Live", "ข้อมูลสด") + " · " + fmt(last) : "Live",
+                label: last != null ? this.L("Live", "สด") + " · " + fmt(last) : "Live",
                 title: this.L("Time of the latest heartbeat received", "เวลาของ heartbeat ล่าสุดที่ได้รับ"),
                 detail: "",
             };
@@ -1353,7 +1216,7 @@ export default {
         },
 
         insightCards() {
-            const vs = this.L(" vs previous hour", " เทียบกับ 1 ชม. ก่อนหน้า");
+            const vs = this.L(" vs previous hour", " เทียบชั่วโมงก่อน");
             const delta = (d, unit, goodWhenUp) => {
                 if (d == null) {
                     return { text: "—", cls: "text-secondary" };
@@ -1373,8 +1236,8 @@ export default {
                 {
                     key: "avail",
                     help: this.L(
-                        "Online devices ÷ devices that are not paused.\nThe small graph shows the last 2 hours. The line below compares the last hour with the previous hour (pp = percentage points).",
-                        "อุปกรณ์ที่ออนไลน์ ÷ อุปกรณ์ที่ไม่ได้หยุดชั่วคราว\nกราฟเล็กแสดง 2 ชม.ที่ผ่านมา บรรทัดล่างเทียบชั่วโมงล่าสุดกับชั่วโมงก่อนหน้า (pp = percentage points)"
+                        "Online devices ÷ devices that are not paused.\nSparkline = last 2 hours. The line below compares the last hour with the previous hour (pp = percentage points).",
+                        "อุปกรณ์ที่ออนไลน์ ÷ อุปกรณ์ที่ไม่ได้หยุดชั่วคราว\nกราฟเล็ก = 2 ชม.ที่ผ่านมา บรรทัดล่างเทียบชั่วโมงล่าสุดกับชั่วโมงก่อนหน้า (pp = percentage points)"
                     ),
                     title: this.L("Availability", "ความพร้อมใช้งาน"),
                     value: this.availabilityText,
@@ -1389,7 +1252,7 @@ export default {
                         "Average ping of the devices that are online right now.\nThe arrow compares the last hour with the previous hour; red = slower.",
                         "ค่าเฉลี่ย ping ของอุปกรณ์ที่ออนไลน์อยู่ตอนนี้\nลูกศรเทียบชั่วโมงล่าสุดกับชั่วโมงก่อนหน้า สีแดง = ช้าลง"
                     ),
-                    title: this.L("Avg latency", "ความหน่วงเฉลี่ย"),
+                    title: this.L("Avg latency", "หน่วงเวลาเฉลี่ย"),
                     value: ap == null ? "—" : ap < 10 ? ap.toFixed(1) : String(Math.round(ap)),
                     unit: ap == null ? "" : "ms",
                     spark: sparkPath(this.pingSeries),
@@ -1402,26 +1265,26 @@ export default {
                         "Mean Time To Recover: average time from going down to coming back.\nBuilt from the heartbeats loaded in the browser (about 100 per device) and only counts incidents whose start was seen, so it is not a real SLA figure.",
                         "Mean Time To Recover: เวลาเฉลี่ยตั้งแต่ล่มจนกลับมา\nคำนวณจากประวัติ heartbeat ที่โหลดในเบราว์เซอร์ (ราว 100 ครั้งต่ออุปกรณ์) นับเฉพาะเหตุการณ์ที่เห็นจุดเริ่มต้น จึงไม่ใช่ค่า SLA จริง"
                     ),
-                    title: this.L("Avg recovery time (MTTR)", "เวลากู้คืนเฉลี่ย (MTTR)"),
+                    title: "MTTR",
                     value: ins.mttrMs == null ? "—" : this.fmtMins(Math.floor(ins.mttrMs / 60000)),
                     unit: "",
                     spark: "",
                     sub: ins.resolvedN > 0
-                        ? this.L(`from ${ins.resolvedN} recovered outages (loaded history)`, `จากเหตุการณ์ล่มที่กลับมาปกติ ${ins.resolvedN} ครั้ง (ประวัติที่โหลดไว้)`)
-                        : this.L("No recovered outage in the loaded history", "ยังไม่พบเหตุการณ์ล่มที่กลับมาปกติในประวัติที่โหลดไว้"),
+                        ? `${ins.resolvedN} ${this.L("resolved incidents (loaded history)", "เหตุการณ์ที่แก้แล้ว (ประวัติที่โหลด)")}`
+                        : this.L("No resolved incidents yet", "ยังไม่มีเหตุการณ์ที่แก้แล้ว"),
                     subClass: "text-secondary",
                 },
                 {
                     key: "events",
                     help: this.L(
-                        "Number of times a device switched between UP and DOWN in the last hour.\nA device that switches 4 or more times per hour is flapping (see the ⚡ badge).",
-                        "จำนวนครั้งที่อุปกรณ์สลับระหว่าง UP กับ DOWN ใน 1 ชม.ที่ผ่านมา\nอุปกรณ์ที่สลับตั้งแต่ 4 ครั้งต่อชั่วโมงถือว่าสลับขึ้น-ลงบ่อย (ดูป้าย ⚡)"
+                        "Number of UP / DOWN status changes in the last hour.\nUnstable device = 4 or more changes per hour (see the ⚡ badge).",
+                        "จำนวนครั้งที่สถานะเปลี่ยนระหว่าง UP กับ DOWN ใน 1 ชม.ที่ผ่านมา\nอุปกรณ์ไม่เสถียร = เปลี่ยนตั้งแต่ 4 ครั้งต่อชั่วโมง (ดู badge ⚡)"
                     ),
-                    title: this.L("Up/down changes (1 h)", "จำนวนครั้งที่สถานะสลับ (1 ชม.)"),
+                    title: this.L("Events (1 h)", "เหตุการณ์ (1 ชม.)"),
                     value: String(ins.events),
                     unit: "",
                     spark: "",
-                    sub: this.L(`${flapCount} flapping devices`, `${flapCount} อุปกรณ์สลับขึ้น-ลงบ่อย`),
+                    sub: `${flapCount} ${this.L("unstable devices", "อุปกรณ์ไม่เสถียร")}`,
                     subClass: flapCount > 0 ? "text-warning" : "text-secondary",
                 },
             ];
@@ -1435,8 +1298,8 @@ export default {
                 { key: "group", label: this.L("Group", "กลุ่ม"), sort: "group" },
                 { key: "tags", label: this.L("Tags", "แท็ก") },
                 { key: "uptime", label: this.L("Uptime 24h", "Uptime 24 ชม."), sort: "uptime" },
-                { key: "latency", label: this.L("Latency", "ความหน่วง"), sort: "latency" },
-                { key: "history", label: this.L("Recent checks", "ผลตรวจล่าสุด"), cls: "bar-col" },
+                { key: "latency", label: this.L("Latency", "หน่วงเวลา"), sort: "latency" },
+                { key: "history", label: this.L("History", "ประวัติ"), cls: "bar-col" },
             ];
         },
 
@@ -1557,7 +1420,7 @@ export default {
                 q: typeof q.q === "string" ? q.q : "",
                 sort: SORT_KEYS.includes(q.o) ? q.o : "status",
                 dir: q.r === "desc" ? "desc" : "asc",
-                view: q.v === "table" ? "table" : "tiles",
+                view: q.v === "table" || q.v === "map" ? q.v : "tiles",
                 density: q.d === "compact" || q.d === "comfortable" ? q.d : this.loadDensity(),
             };
         },
@@ -1658,7 +1521,14 @@ export default {
                 statusKey = "unknown";
             }
 
-            const statusText = this.statusLabels[statusKey];
+            const statusText = {
+                up: this.$t("Up"),
+                down: this.$t("Down"),
+                pending: this.$t("Pending"),
+                maintenance: this.$t("statusMaintenance"),
+                unknown: this.$t("Unknown"),
+                paused: this.$t("pauseDashboardHome"),
+            }[statusKey];
 
             const parent = m.parent != null ? this.$root.monitorList[m.parent] : null;
             const host = m.hostname || hostFromUrl(m.url) || "";
@@ -1904,14 +1774,14 @@ export default {
 
         flapTitle(id) {
             return this.L(
-                `Flapping: switched between UP and DOWN ${this.flapOf(id)} times in the last hour`,
-                `สลับขึ้น-ลงบ่อย: สถานะสลับระหว่าง UP กับ DOWN ${this.flapOf(id)} ครั้งใน 1 ชม.ที่ผ่านมา`
+                `Unstable: ${this.flapOf(id)} UP/DOWN changes in the last hour`,
+                `ไม่เสถียร: เปลี่ยนสถานะ UP/DOWN ${this.flapOf(id)} ครั้งใน 1 ชม.ที่ผ่านมา`
             );
         },
 
         makeSegs(c, total) {
             const order = [ "down", "pending", "maintenance", "unknown", "paused", "up" ];
-            const labels = this.statusLabels;
+            const labels = { up: this.$t("Up"), down: this.$t("Down"), pending: this.$t("Pending"), maintenance: this.$t("Maintenance"), unknown: this.$t("Unknown"), paused: this.$t("pauseDashboardHome") };
             return order.filter((k) => c[k] > 0).map((k) => ({ key: k, color: COLORS[k], count: c[k], label: labels[k], pct: (c[k] / total) * 100 }));
         },
 
@@ -2000,8 +1870,8 @@ export default {
                 return;
             }
             const q = pause
-                ? this.L(`Pause monitoring for ${targets.length} devices?`, `หยุดตรวจสอบ ${targets.length} อุปกรณ์ชั่วคราว?`)
-                : this.L(`Resume monitoring for ${targets.length} devices?`, `เริ่มตรวจสอบ ${targets.length} อุปกรณ์ต่อ?`);
+                ? this.L(`Pause ${targets.length} monitors?`, `หยุดชั่วคราว ${targets.length} มอนิเตอร์?`)
+                : this.L(`Resume ${targets.length} monitors?`, `เปิดใช้งานต่อ ${targets.length} มอนิเตอร์?`);
             if (!window.confirm(q)) {
                 return;
             }
@@ -2032,49 +1902,6 @@ export default {
         },
 
         /**
-         * File timestamp in YYYYMMDD-HHMMSS format (local time).
-         * @returns {string} stamp
-         */
-        stampNow() {
-            const d = new Date();
-            const p = (n) => String(n).padStart(2, "0");
-            return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
-        },
-
-        /**
-         * ISO 8601 (UTC) string from a heartbeat time string; "" when not parsable.
-         * @param {string|undefined} t heartbeat time
-         * @returns {string} ISO string or ""
-         */
-        beatIso(t) {
-            if (!t) {
-                return "";
-            }
-            const s = String(t).replace(" ", "T");
-            const ms = Date.parse(/(Z|[+-]\d\d:?\d\d)$/.test(s) ? s : s + "Z");
-            return Number.isNaN(ms) ? "" : new Date(ms).toISOString();
-        },
-
-        /**
-         * Load an external script once; resolves immediately when the src is already present.
-         * @param {string} src script URL
-         * @returns {Promise<void>}
-         */
-        loadScript(src) {
-            return new Promise((resolve, reject) => {
-                if (document.querySelector(`script[src="${src}"]`)) {
-                    resolve();
-                    return;
-                }
-                const el = document.createElement("script");
-                el.src = src;
-                el.onload = resolve;
-                el.onerror = () => reject(new Error("Failed to load: " + src));
-                document.head.appendChild(el);
-            });
-        },
-
-        /**
          * Download the currently visible rows as CSV (UTF-8 BOM so Excel reads Thai correctly).
          * @returns {void}
          */
@@ -2096,217 +1923,16 @@ export default {
             }
             const blob = new Blob([ "\uFEFF" + lines.join("\r\n") ], { type: "text/csv;charset=utf-8" });
             const url = URL.createObjectURL(blob);
+            const d = new Date();
+            const p2 = (x) => String(x).padStart(2, "0");
+            const stamp = `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`;
             const a = document.createElement("a");
             a.href = url;
-            a.download = `network-${this.stampNow()}.csv`;
+            a.download = `network-${stamp}.csv`;
             document.body.appendChild(a);
             a.click();
             a.remove();
             setTimeout(() => URL.revokeObjectURL(url), 1000);
-        },
-
-        /**
-         * Download a formatted Excel workbook (.xlsx) with three sheets:
-         *   1. Summary  — report metadata + KPI snapshot + performance metrics
-         *   2. Devices  — full device inventory (all visible rows)
-         *   3. Alerts   — active alerts only (down / pending)
-         *
-         * Uses SheetJS Community Edition loaded from cdnjs on first call.
-         * Columns that carry numbers (Uptime %, Latency, Down for min) are written
-         * as actual numbers so Excel formulas and sorting work correctly.
-         * All timestamps follow ISO 8601 (UTC).
-         * @returns {Promise<void>}
-         */
-        async exportXlsx() {
-            if (this.xlsxExporting) {
-                return;
-            }
-            this.xlsxExporting = true;
-            try {
-                await this.loadScript("https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js");
-                const XLSX = window.XLSX;
-
-                const wb = XLSX.utils.book_new();
-                wb.Props = {
-                    Title: "Network Infrastructure Report",
-                    Subject: "Device Status",
-                    Author: "Uptime Kuma for SRTH",
-                    CreatedDate: new Date(),
-                };
-
-                // ── Helper ──────────────────────────────────────────────────
-                const tags = (r) =>
-                    (r.monitor.tags || []).map((t) => (t.value ? `${t.name}:${t.value}` : t.name)).join(" | ");
-
-                const scopeParts = [
-                    this.f.group
-                        ? `Group: ${(this.$root.monitorList[this.f.group] || {}).name || this.f.group}`
-                        : null,
-                    this.f.tag ? `Tag: ${this.f.tag}` : null,
-                    this.f.q ? `Search: "${this.f.q}"` : null,
-                    this.f.status !== "all" ? `Status filter: ${this.f.status}` : null,
-                ].filter(Boolean);
-                const scopeLabel = scopeParts.length ? scopeParts.join(" | ") : "All devices";
-
-                const ic = this.insightCards;
-                const avail   = ic.find((c) => c.key === "avail");
-                const latency = ic.find((c) => c.key === "latency");
-                const mttr    = ic.find((c) => c.key === "mttr");
-                const events  = ic.find((c) => c.key === "events");
-
-                // ── Sheet 1 : Summary ────────────────────────────────────────
-                const total = this.rows.length;
-                const summaryAoa = [
-                    // Report header
-                    [ "Network Infrastructure Report — SRTH" ],
-                    [],
-                    [ "Generated (UTC)",      new Date().toISOString() ],
-                    [ "Scope",                scopeLabel ],
-                    [ "Devices shown",        this.visibleRows.length ],
-                    [ "Total in scope",       total ],
-                    [],
-                    // Status summary
-                    [ "STATUS SUMMARY" ],
-                    [ "Status", "Count", "Share (%)" ],
-                    ...this.kpis.map((k) => [
-                        k.label,
-                        k.count,
-                        total > 0 ? +(( k.count / total ) * 100).toFixed(1) : 0,
-                    ]),
-                    [ "Total", total, 100 ],
-                    [],
-                    // Performance metrics
-                    [ "PERFORMANCE METRICS (current view)" ],
-                    [ "Metric", "Value", "Unit", "Trend vs previous hour" ],
-                    [ "Availability",  avail?.value  ?? "—", "",   avail?.sub   ?? "" ],
-                    [ "Avg latency",   latency?.value === "—" ? "—" : Number(latency?.value ?? "0"),
-                      latency?.unit ?? "ms",  latency?.sub  ?? "" ],
-                    [ "MTTR",          mttr?.value   ?? "—", "",   mttr?.sub    ?? "" ],
-                    [ "Events (1 h)",  Number(events?.value ?? 0), "", events?.sub ?? "" ],
-                ];
-                const sumWs = XLSX.utils.aoa_to_sheet(summaryAoa);
-                sumWs["!cols"] = [ { wch: 34 }, { wch: 22 }, { wch: 12 }, { wch: 38 } ];
-                XLSX.utils.book_append_sheet(wb, sumWs, this.L("Summary", "สรุป"));
-
-                // ── Sheet 2 : Device Inventory ───────────────────────────────
-                const devHeader = [
-                    "#",
-                    "Status",
-                    "Status Code",
-                    "Name",
-                    "IP Address",
-                    "Group",
-                    "Tags",
-                    "Uptime 24h (%)",
-                    "Latency (ms)",
-                    "Down for (min)",
-                    "Down for",
-                    "Last Heartbeat (UTC ISO 8601)",
-                    "Acknowledged by",
-                ];
-                const devAoa = [ devHeader ];
-                this.visibleRows.forEach((r, i) => {
-                    const beat = this.$root.lastHeartbeatList[r.id];
-                    const ack  = this.ackOf(r.id);
-                    devAoa.push([
-                        i + 1,
-                        r.statusText,
-                        r.statusKey.toUpperCase(),
-                        r.name,
-                        r.host || "",
-                        r.groupName || "",
-                        tags(r),
-                        r.uptime != null ? +(r.uptime * 100).toFixed(2) : "",
-                        r.ping    != null ? r.ping : "",
-                        r.downMins > 0   ? r.downMins : "",
-                        r.downFor || "",
-                        this.beatIso(beat && beat.time),
-                        ack ? ack.ackedBy : "",
-                    ]);
-                });
-                const devWs = XLSX.utils.aoa_to_sheet(devAoa);
-                devWs["!cols"] = [
-                    { wch: 5  },  // #
-                    { wch: 14 },  // Status
-                    { wch: 14 },  // Status Code
-                    { wch: 38 },  // Name
-                    { wch: 18 },  // IP Address
-                    { wch: 22 },  // Group
-                    { wch: 32 },  // Tags
-                    { wch: 15 },  // Uptime 24h (%)
-                    { wch: 14 },  // Latency (ms)
-                    { wch: 15 },  // Down for (min)
-                    { wch: 14 },  // Down for (text)
-                    { wch: 30 },  // Last Heartbeat
-                    { wch: 22 },  // Acknowledged by
-                ];
-                devWs["!freeze"] = { xSplit: 0, ySplit: 1 };
-                XLSX.utils.book_append_sheet(wb, devWs, this.L("Devices", "อุปกรณ์"));
-
-                // ── Sheet 3 : Active Alerts ──────────────────────────────────
-                const alertHeader = [
-                    "Priority",
-                    "Status Code",
-                    "Name",
-                    "IP Address",
-                    "Group",
-                    "Tags",
-                    "Down for (min)",
-                    "Down for",
-                    "Flap count (1 h)",
-                    "Acknowledged by",
-                    "Ack expires (UTC ISO 8601)",
-                    "Last Heartbeat (UTC ISO 8601)",
-                ];
-                const alertAoa = [ alertHeader ];
-                this.alerts.forEach((r, i) => {
-                    const beat = this.$root.lastHeartbeatList[r.id];
-                    const ack  = this.ackOf(r.id);
-                    alertAoa.push([
-                        i + 1,
-                        r.statusKey.toUpperCase(),
-                        r.name,
-                        r.host || "",
-                        r.groupName || "",
-                        tags(r),
-                        r.downMins > 0 ? r.downMins : "",
-                        r.downFor || "",
-                        this.flapOf(r.id) || "",
-                        ack ? ack.ackedBy : "",
-                        ack ? new Date(ack.expiresAt).toISOString() : "",
-                        this.beatIso(beat && beat.time),
-                    ]);
-                });
-                const alertWs = XLSX.utils.aoa_to_sheet(alertAoa);
-                alertWs["!cols"] = [
-                    { wch: 10 },  // Priority
-                    { wch: 14 },  // Status Code
-                    { wch: 38 },  // Name
-                    { wch: 18 },  // IP Address
-                    { wch: 22 },  // Group
-                    { wch: 32 },  // Tags
-                    { wch: 15 },  // Down for (min)
-                    { wch: 14 },  // Down for (text)
-                    { wch: 18 },  // Flap count
-                    { wch: 22 },  // Acknowledged by
-                    { wch: 30 },  // Ack expires
-                    { wch: 30 },  // Last Heartbeat
-                ];
-                alertWs["!freeze"] = { xSplit: 0, ySplit: 1 };
-                XLSX.utils.book_append_sheet(wb, alertWs, this.L("Alerts", "การแจ้งเตือน"));
-
-                // ── Download ─────────────────────────────────────────────────
-                XLSX.writeFile(wb, `network-report-${this.stampNow()}.xlsx`);
-            } catch (err) {
-                console.error("Excel export failed:", err);
-                try {
-                    this.$root.toastError(this.L("Excel export failed", "ส่งออก Excel ไม่สำเร็จ"));
-                } catch {
-                    // root not available
-                }
-            } finally {
-                this.xlsxExporting = false;
-            }
         },
     },
 };
@@ -2314,7 +1940,9 @@ export default {
 
 <style scoped>
 .network-dashboard {
-    padding: 0 1.5rem 2rem;
+    padding-left: 1.5rem;
+    padding-right: 1.5rem;
+    padding-bottom: 2rem;
 }
 
 .panel-title {
@@ -2347,87 +1975,66 @@ export default {
     font-size: 1.1rem;
 }
 .num {
-    font-size: 1.875rem;
+    font-size: 30px;
     font-weight: bold;
     display: block;
 }
 
-/* Health headline */
-.headline {
+/* Donut */
+.donut-wrap {
+    position: relative;
+    width: 150px;
+    height: 150px;
+    flex: 0 0 auto;
+}
+.donut {
+    width: 100%;
+    height: 100%;
+}
+.donut-ring {
+    stroke: rgba(128, 128, 128, 0.2);
+}
+.donut-center {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+}
+.donut-num {
+    font-size: 26px;
+    font-weight: bold;
+    line-height: 1;
+}
+.donut-label {
+    font-size: 12px;
+    opacity: 0.7;
+}
+.legend li {
     display: flex;
     align-items: center;
-    gap: 10px;
-    margin-bottom: 12px;
-    padding: 10px 40px 10px 14px;
-    border-left: 4px solid #8a8f98;
-    border-radius: 10px;
-    background: rgba(128, 128, 128, 0.08);
-    font-size: 16px;
-    font-weight: 600;
-}
-.headline-ok {
-    border-left-color: var(--bs-primary, #5cdd8b);
-}
-.headline-warn {
-    border-left-color: var(--bs-warning, #f8a306);
-}
-.headline-bad {
-    border-left-color: var(--bs-danger, #dc3545);
-    background: rgba(220, 53, 69, 0.1);
-}
-
-/* Latency histogram + rankings */
-.hist-row,
-.rank-row {
-    display: grid;
-    align-items: center;
     gap: 8px;
-    font-size: 14px;
-}
-.hist-row {
-    grid-template-columns: 84px minmax(0, 1fr) 32px;
-    padding: 4px 0;
-}
-.hist-label {
-    white-space: nowrap;
-    opacity: 0.75;
-}
-.hist-n,
-.rank-val {
-    font-weight: 600;
-    text-align: right;
-    white-space: nowrap;
-}
-.hist-track,
-.rank-track {
-    display: block;
-    height: 10px;
-    overflow: hidden;
-    border-radius: 5px;
-    background: rgba(128, 128, 128, 0.15);
-}
-.hist-fill,
-.rank-fill {
-    display: block;
-    height: 100%;
-    border-radius: 5px;
-}
-.rank-row {
-    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
-    padding: 5px 6px;
+    padding: 2px 6px;
     border-radius: 6px;
     cursor: pointer;
+    font-size: 14px;
 }
-.rank-row.plain {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-}
-.rank-row:hover {
+.legend li:hover {
     background-color: rgba(128, 128, 128, 0.12);
 }
-.rank-name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+.legend .dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+}
+.legend-label {
+    min-width: 90px;
+}
+.legend-count {
+    font-weight: 600;
+    margin-left: auto;
 }
 
 /* Trend */

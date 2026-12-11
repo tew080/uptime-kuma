@@ -123,6 +123,12 @@ function _registerAckSocketApi() {
  */
 async function startAllPolling() {
     _registerAckSocketApi();
+    try {
+        // Network topology map API (cfg parents + LLDP/CDP discovery). Can also be called once from server.js instead.
+        require("./network-topology").registerTopologyApi();
+    } catch (e) {
+        log.warn("telegram-polling", "Could not register topology API: " + e.message);
+    }
     let rows;
     try {
         // ตาราง notification ไม่มีคอลัมน์ type (ชนิดอยู่ใน JSON ของ config) จึงดึง config มากรองใน JS
