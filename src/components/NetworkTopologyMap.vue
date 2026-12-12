@@ -9,11 +9,10 @@
             }}
         </div>
 
-        <!-- Data sources (hidden by default on full-page map to free screen space) -->
+        <!-- Data sources (hidden by default on the map page to free screen space) -->
         <details
             v-show="dataPanelVisible"
-            class="shadow-box big-padding mb-3 topo-data"
-            :class="{ 'pick-open': parentOpen || childOpen }"
+            class="shadow-box topo-data"
             :open="dataPanelOpen"
             @toggle="onDataPanelToggle"
         >
@@ -22,14 +21,14 @@
                 <span class="text-secondary fw-normal small ms-2">{{ sourceSummary }}</span>
             </summary>
 
-            <div class="row g-4 mt-1">
+            <div class="row g-2 mt-0">
                 <!-- cfg -->
-                <div class="col-lg-6">
-                    <h5>{{ L("1. Nagios cfg (parents)", "1. Nagios cfg (parents)") }}</h5>
-                    <p class="text-secondary small mb-2">
+                <div class="col-lg-4">
+                    <div class="topo-sec">{{ L("1. Nagios cfg (parents)", "1. Nagios cfg (parents)") }}</div>
+                    <div class="text-secondary small">
                         {{ topo && topo.cfg ? cfgText : L("Not imported yet.", "ยังไม่ได้นำเข้า") }}
-                    </p>
-                    <div class="d-flex flex-wrap gap-2 align-items-center">
+                    </div>
+                    <div class="d-flex flex-wrap gap-1 align-items-center mt-1">
                         <label class="btn btn-sm btn-outline-secondary mb-0" :class="{ disabled: busy }">
                             {{ L("Import cfg file…", "นำเข้าไฟล์ cfg…") }}
                             <input type="file" accept=".cfg,.conf,.txt" class="d-none" :disabled="busy" @change="onCfgFile" />
@@ -38,40 +37,40 @@
                             {{ L("Clear", "ล้าง") }}
                         </button>
                     </div>
-                    <div v-if="cfgMsg" class="small mt-2" :class="cfgMsg.ok ? 'text-primary' : 'text-danger'">{{ cfgMsg.text }}</div>
-                    <ul v-if="topo && topo.cfg && topo.cfg.unresolved.length" class="small text-secondary mt-2 mb-0 ps-3">
-                        <li v-for="(u, i) in topo.cfg.unresolved.slice(0, 5)" :key="i">{{ u.host }} → {{ u.parent }} ({{ u.reason }})</li>
-                        <li v-if="topo.cfg.unresolvedCount > 5">… +{{ topo.cfg.unresolvedCount - 5 }}</li>
-                    </ul>
+                    <div v-if="cfgMsg" class="small mt-1" :class="cfgMsg.ok ? 'text-primary' : 'text-danger'">{{ cfgMsg.text }}</div>
+                    <details v-if="topo && topo.cfg && topo.cfg.unresolved.length" class="small text-secondary mt-1">
+                        <summary>{{ L("Unresolved parents", "parent ที่หาไม่พบ") }} ({{ topo.cfg.unresolvedCount }})</summary>
+                        <ul class="mb-0 ps-3 topo-fail-list">
+                            <li v-for="(u, i) in topo.cfg.unresolved.slice(0, 20)" :key="i">{{ u.host }} → {{ u.parent }} ({{ u.reason }})</li>
+                            <li v-if="topo.cfg.unresolvedCount > 20">… +{{ topo.cfg.unresolvedCount - 20 }}</li>
+                        </ul>
+                    </details>
                 </div>
 
                 <!-- discovery -->
-                <div class="col-lg-6">
-                    <h5>{{ L("2. LLDP / CDP over SNMP", "2. LLDP / CDP ผ่าน SNMP") }}</h5>
-                    <p class="text-secondary small mb-2">
+                <div class="col-lg-8">
+                    <div class="topo-sec">{{ L("2. LLDP / CDP over SNMP", "2. LLDP / CDP ผ่าน SNMP") }}</div>
+                    <div class="text-secondary small">
                         {{ topo && topo.discovery ? discoveryText : L("Not run yet.", "ยังไม่เคยรัน") }}
-                    </p>
-                    <div class="row g-2">
-                        <div class="col-5">
-                            <label class="form-label small mb-1">SNMP community</label>
-                            <input v-model="community" type="password" autocomplete="new-password" class="form-control form-control-sm" :disabled="running" />
-                        </div>
-                        <div class="col-3">
-                            <label class="form-label small mb-1">SNMP</label>
-                            <select v-model="version" class="form-select form-select-sm" :disabled="running">
-                                <option value="2c">v2c</option>
-                                <option value="1">v1</option>
-                            </select>
-                        </div>
-                        <div class="col-4">
-                            <label class="form-label small mb-1">{{ L("Scope", "ขอบเขต") }}</label>
-                            <select v-model="scope" class="form-select form-select-sm" :disabled="running">
-                                <option value="view">{{ L("Devices in this view", "อุปกรณ์ในมุมมองนี้") }} ({{ viewIps.length }})</option>
-                                <option value="all">{{ L("All monitored IPv4", "ทุก IPv4 ที่ monitor") }}</option>
-                            </select>
-                        </div>
                     </div>
-                    <div class="d-flex flex-wrap gap-2 align-items-center mt-2">
+                    <div class="d-flex flex-wrap gap-1 align-items-center mt-1">
+                        <input
+                            v-model="community"
+                            type="password"
+                            autocomplete="new-password"
+                            class="form-control form-control-sm topo-w-community"
+                            placeholder="SNMP community"
+                            aria-label="SNMP community"
+                            :disabled="running"
+                        />
+                        <select v-model="version" class="form-select form-select-sm topo-w-version" aria-label="SNMP" :disabled="running">
+                            <option value="2c">v2c</option>
+                            <option value="1">v1</option>
+                        </select>
+                        <select v-model="scope" class="form-select form-select-sm topo-w-scope" :aria-label="L('Scope', 'ขอบเขต')" :disabled="running">
+                            <option value="view">{{ L("Devices in this view", "อุปกรณ์ในมุมมองนี้") }} ({{ viewIps.length }})</option>
+                            <option value="all">{{ L("All monitored IPv4", "ทุก IPv4 ที่ monitor") }}</option>
+                        </select>
                         <button type="button" class="btn btn-sm btn-primary" :disabled="busy || running || !community" @click="startDiscovery">
                             {{ L("Run discovery", "เริ่มค้นพบ") }}
                         </button>
@@ -81,124 +80,50 @@
                         </button>
                         <span v-if="running" class="small text-secondary">{{ progress.done }} / {{ progress.total }} · OK {{ progress.ok }} · {{ L("failed", "ล้มเหลว") }} {{ progress.failed }}</span>
                     </div>
-                    <div v-if="running" class="progress mt-2" role="progressbar">
+                    <div v-if="running" class="progress mt-1" style="height: 6px" role="progressbar">
                         <div class="progress-bar" :style="{ width: (progress.total ? (progress.done / progress.total) * 100 : 0) + '%' }"></div>
                     </div>
-                    <div v-if="discMsg" class="small mt-2 text-danger">{{ discMsg }}</div>
-                    <p class="text-secondary small mt-2 mb-0">
+                    <div v-if="discMsg" class="small mt-1 text-danger">{{ discMsg }}</div>
+                    <div class="text-secondary small mt-1">
                         {{ L("The community is only sent to the server for this run and is never stored.", "community ถูกส่งไปที่ server เฉพาะรอบนี้ และไม่ถูกบันทึก") }}
-                    </p>
-                    <ul v-if="topo && topo.discovery && topo.discovery.failures.length" class="small text-secondary mt-2 mb-0 ps-3">
-                        <li v-for="f in topo.discovery.failures.slice(0, 5)" :key="f.ip"><span class="mono">{{ f.ip }}</span>: {{ f.error }}</li>
-                        <li v-if="topo.discovery.failedCount > 5">… +{{ topo.discovery.failedCount - 5 }}</li>
-                    </ul>
+                    </div>
+                    <details v-if="topo && topo.discovery && topo.discovery.failures.length" class="small text-secondary mt-1">
+                        <summary>{{ L("Failed devices", "อุปกรณ์ที่ล้มเหลว") }} ({{ topo.discovery.failedCount }})</summary>
+                        <ul class="mb-0 ps-3 topo-fail-list">
+                            <li v-for="f in topo.discovery.failures.slice(0, 10)" :key="f.ip"><span class="mono">{{ f.ip }}</span>: {{ f.error }}</li>
+                            <li v-if="topo.discovery.failedCount > 10">… +{{ topo.discovery.failedCount - 10 }}</li>
+                        </ul>
+                    </details>
                 </div>
 
-                <!-- Manual uplinks -->
+                <!-- Manual uplinks (add / draw them in the editor page, edit or remove them here) -->
                 <div class="col-12">
-                    <h5 class="mt-2">{{ L("3. Manual uplinks (parent / child)", "3. กำหนดเส้นเชื่อมด้วยมือ (แม่ / ลูก)") }}</h5>
-                    <p class="text-secondary small mb-2">
-                        {{ L("Select parent first, then child. Search by name or IP. Multiple parents per device are allowed.", "เลือกแม่ก่อน แล้วค่อยเลือกลูก ค้นด้วยชื่อหรือ IP รองรับแม่หลายตัวต่ออุปกรณ์") }}
-                    </p>
-                    <div class="row g-2 align-items-end">
-                        <div class="col-12 col-md-3">
-                            <label class="form-label small mb-1">{{ L("Parent (upstream)", "แม่ (upstream)") }}</label>
-                            <input
-                                v-model="parentQuery"
-                                type="search"
-                                class="form-control form-control-sm topo-parent-search"
-                                :placeholder="L('Search parent name or IP…', 'ค้นหาชื่อหรือ IP แม่…')"
-                                :disabled="busy"
-                                autocomplete="off"
-                                @focus="parentOpen = true"
-                                @input="parentOpen = true"
-                                @keydown.escape="parentOpen = false"
-                            />
-                            <div v-if="parentOpen" class="topo-pick-list">
-                                <button
-                                    v-for="n in parentChoices"
-                                    :key="'p-' + n.ip"
-                                    type="button"
-                                    class="topo-pick-item"
-                                    :class="{ active: upForm.parentIp === n.ip }"
-                                    @mousedown.prevent="pickParent(n)"
-                                >
-                                    <span class="mono">{{ n.ip }}</span>
-                                    <span class="text-secondary">{{ n.name }}</span>
-                                    <span v-if="linkSummary(n.ip)" class="topo-pick-links" :title="linkSummaryTitle(n.ip)">{{ linkSummary(n.ip) }}</span>
-                                </button>
-                                <div v-if="!parentChoices.length" class="topo-pick-empty">{{ L("No match", "ไม่พบ") }}</div>
-                            </div>
-</div>
-                        <div class="col-12 col-md-3">
-                            <label class="form-label small mb-1">{{ L("Child (downstream)", "ลูก (downstream)") }}</label>
-                            <input
-                                v-model="childQuery"
-                                type="search"
-                                class="form-control form-control-sm topo-child-search"
-                                :placeholder="L('Search child name or IP…', 'ค้นหาชื่อหรือ IP ลูก…')"
-                                :disabled="busy || !upForm.parentIp"
-                                autocomplete="off"
-                                @focus="childOpen = true"
-                                @input="childOpen = true"
-                                @keydown.escape="childOpen = false"
-                            />
-                            <div v-if="childOpen && upForm.parentIp" class="topo-pick-list">
-                                <button
-                                    v-for="n in childChoices"
-                                    :key="'c-' + n.ip"
-                                    type="button"
-                                    class="topo-pick-item"
-                                    :class="{ active: upForm.childIp === n.ip }"
-                                    @mousedown.prevent="pickChild(n)"
-                                >
-                                    <span class="mono">{{ n.ip }}</span>
-                                    <span class="text-secondary">{{ n.name }}</span>
-                                    <span v-if="linkSummary(n.ip)" class="topo-pick-links" :title="linkSummaryTitle(n.ip)">{{ linkSummary(n.ip) }}</span>
-                                </button>
-                                <div v-if="!childChoices.length" class="topo-pick-empty">{{ L("No match", "ไม่พบ") }}</div>
-                            </div>
-</div>
-                        <div class="col-4 col-md-1">
-                            <label class="form-label small mb-1">{{ L("Child port", "พอร์ตลูก") }}</label>
-                            <input v-model="upForm.localPort" class="form-control form-control-sm" placeholder="gi1/0/24" :disabled="busy" />
-                        </div>
-                        <div class="col-4 col-md-1">
-                            <label class="form-label small mb-1">{{ L("Parent port", "พอร์ตแม่") }}</label>
-                            <input v-model="upForm.parentPort" class="form-control form-control-sm" placeholder="gi1/0/5" :disabled="busy" />
-                        </div>
-                        <div class="col-4 col-md-2">
-                            <label class="form-label small mb-1">{{ L("Note", "หมายเหตุ") }}</label>
-                            <input v-model="upForm.note" class="form-control form-control-sm" placeholder="primary" :disabled="busy" />
-                        </div>
-                        <div class="col-12 col-md-2">
-                            <button type="button" class="btn btn-sm btn-primary w-100" :disabled="busy || !upForm.childIp || !upForm.parentIp" @click="saveUplink">
-                                {{ L("Save uplink", "บันทึกเส้นเชื่อม") }}
-                            </button>
-                        </div>
+                    <div class="d-flex flex-wrap gap-2 align-items-center">
+                        <span class="topo-sec">{{ L("3. Manual uplinks", "3. เส้นเชื่อมที่กำหนดเอง") }} ({{ uplinks.length }})</span>
+                        <input
+                            v-if="uplinks.length"
+                            v-model="uplinkFilter"
+                            type="search"
+                            class="form-control form-control-sm"
+                            style="max-width: 200px"
+                            :placeholder="L('Filter list…', 'กรองรายการ…')"
+                        />
+                        <router-link :to="{ path: '/network/map/edit', query: $route.query }" class="btn btn-sm btn-outline-primary py-0">
+                            {{ L("Add / draw in editor", "เพิ่ม / วาดในหน้าแก้ไขผัง") }}
+                        </router-link>
+                        <span v-if="uplinks.length" class="small text-secondary ms-auto">{{ filteredUplinks.length }} {{ L("links", "รายการ") }}</span>
                     </div>
-                    <div v-if="upMsg" class="small mt-2" :class="upMsg.ok === true ? 'text-primary' : upMsg.ok === 'warn' ? 'text-warning' : 'text-danger'">{{ upMsg.text }}</div>
+                    <div v-if="upMsg" class="small mt-1" :class="upMsg.ok === true ? 'text-primary' : upMsg.ok === 'warn' ? 'text-warning' : 'text-danger'">{{ upMsg.text }}</div>
 
-                    <div v-if="uplinks.length" class="mt-3">
-                        <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
-                            <strong class="small mb-0">{{ L("Saved uplinks", "เส้นที่บันทึกแล้ว") }} ({{ uplinks.length }})</strong>
-                            <input
-                                v-model="uplinkFilter"
-                                type="search"
-                                class="form-control form-control-sm"
-                                style="max-width: 220px"
-                                :placeholder="L('Filter list…', 'กรองรายการ…')"
-                            />
-                            <span class="small text-secondary ms-auto">{{ filteredUplinks.length }} {{ L("links", "รายการ") }}</span>
-                        </div>
-                        <div class="table-responsive topo-uplink-table">
+                    <template v-if="uplinks.length">
+                        <div class="table-responsive topo-uplink-table mt-1">
                             <table class="table table-sm table-hover mb-0">
                                 <thead>
                                     <tr>
                                         <th style="width: 3rem">#</th>
                                         <th>{{ L("Parent", "แม่") }}</th>
                                         <th>{{ L("Child", "ลูก") }}</th>
-                                        <th>{{ L("Ports", "พอร์ต") }}</th>
+                                        <th>{{ L("Ports (child ↔ parent)", "พอร์ต (ลูก ↔ แม่)") }}</th>
                                         <th>{{ L("Note", "หมายเหตุ") }}</th>
                                         <th></th>
                                     </tr>
@@ -206,27 +131,47 @@
                                 <tbody>
                                     <tr v-for="row in visibleUplinks" :key="row.u.id">
                                         <td class="text-secondary">{{ row.seq }}</td>
-                                        <td class="mono">{{ row.u.parentIp }} <span class="text-secondary">{{ nameOf(row.u.parentIp) }}</span></td>
-                                        <td class="mono">{{ row.u.childIp }} <span class="text-secondary">{{ nameOf(row.u.childIp) }}</span></td>
-                                        <td class="mono small">{{ row.u.localPort || "—" }} ↔ {{ row.u.parentPort || "—" }}</td>
-                                        <td class="small">{{ row.u.note || "" }}</td>
-                                        <td class="text-end">
-                                            <button type="button" class="btn btn-sm btn-outline-danger py-0" :disabled="busy" @click="deleteUplink(row.u.id)">{{ L("Remove", "ลบ") }}</button>
-                                        </td>
+                                        <template v-if="editId === row.u.id">
+                                            <td><input v-model="editForm.parentIp" class="form-control form-control-sm mono" list="topo-ip-list" :disabled="busy" /></td>
+                                            <td><input v-model="editForm.childIp" class="form-control form-control-sm mono" list="topo-ip-list" :disabled="busy" /></td>
+                                            <td class="text-nowrap">
+                                                <input v-model="editForm.localPort" class="form-control form-control-sm d-inline-block topo-w-port" placeholder="gi1/0/24" :disabled="busy" />
+                                                ↔
+                                                <input v-model="editForm.parentPort" class="form-control form-control-sm d-inline-block topo-w-port" placeholder="gi1/0/5" :disabled="busy" />
+                                            </td>
+                                            <td><input v-model="editForm.note" class="form-control form-control-sm" :disabled="busy" @keydown.enter="saveEdit" /></td>
+                                            <td class="text-end text-nowrap">
+                                                <button type="button" class="btn btn-sm btn-primary py-0" :disabled="busy" @click="saveEdit">{{ L("Save", "บันทึก") }}</button>
+                                                <button type="button" class="btn btn-sm btn-outline-secondary py-0" :disabled="busy" @click="cancelEdit">{{ L("Cancel", "ยกเลิก") }}</button>
+                                            </td>
+                                        </template>
+                                        <template v-else>
+                                            <td class="mono">{{ row.u.parentIp }} <span class="text-secondary">{{ nameOf(row.u.parentIp) }}</span></td>
+                                            <td class="mono">{{ row.u.childIp }} <span class="text-secondary">{{ nameOf(row.u.childIp) }}</span></td>
+                                            <td class="mono small">{{ row.u.localPort || "—" }} ↔ {{ row.u.parentPort || "—" }}</td>
+                                            <td class="small">{{ row.u.note || "" }}</td>
+                                            <td class="text-end text-nowrap">
+                                                <button type="button" class="btn btn-sm btn-outline-secondary py-0" :disabled="busy || demoOn" @click="startEdit(row.u)">{{ L("Edit", "แก้ไข") }}</button>
+                                                <button type="button" class="btn btn-sm btn-outline-danger py-0" :disabled="busy || demoOn" @click="deleteUplink(row.u.id)">{{ L("Remove", "ลบ") }}</button>
+                                            </td>
+                                        </template>
                                     </tr>
                                 </tbody>
                             </table>
                         </div>
-                        <div v-if="filteredUplinks.length > 3" class="d-flex gap-2 align-items-center mt-2">
-                            <button type="button" class="btn btn-sm btn-outline-secondary" @click="uplinksExpanded = !uplinksExpanded">
+                        <datalist id="topo-ip-list">
+                            <option v-for="n in rootChoices" :key="n.ip" :value="n.ip">{{ n.name }}</option>
+                        </datalist>
+                        <div v-if="filteredUplinks.length > 3" class="d-flex gap-2 align-items-center mt-1">
+                            <button type="button" class="btn btn-sm btn-outline-secondary py-0" @click="uplinksExpanded = !uplinksExpanded">
                                 {{ uplinksExpanded
                                     ? L("Show less", "ย่อ")
                                     : L("Show all", "ดูเพิ่มเติม") + ` (${filteredUplinks.length})` }}
                             </button>
                             <span class="small text-secondary">{{ L("Showing", "แสดง") }} {{ visibleUplinks.length }} / {{ filteredUplinks.length }}</span>
                         </div>
-                    </div>
-                    <p v-else class="text-secondary small mt-2 mb-0">{{ L("No manual uplinks yet.", "ยังไม่มีเส้นเชื่อมที่กำหนดเอง") }}</p>
+                    </template>
+                    <div v-else class="text-secondary small mt-1">{{ L("No manual uplinks yet.", "ยังไม่มีเส้นเชื่อมที่กำหนดเอง") }}</div>
                 </div>
             </div>
         </details>
@@ -253,7 +198,7 @@
                     </button>
                 </div>
                 <form class="topo-search" @submit.prevent="runSearch">
-                    <input v-model="search" list="topo-find-list" class="form-control form-control-sm" :class="{ 'is-invalid': searchMiss }" :placeholder="L('Find name or IP…', 'ค้นหาชื่อหรือ IP…')" :aria-label="L('Find device', 'ค้นหาอุปกรณ์')" />
+                    <input v-model="search" list="topo-find-list" class="form-control form-control-sm" @input="onSearchInput" :class="{ 'is-invalid': searchMiss }" :placeholder="L('Find name or IP…', 'ค้นหาชื่อหรือ IP…')" :aria-label="L('Find device', 'ค้นหาอุปกรณ์')" />
                     <datalist id="topo-find-list">
                         <option v-for="n in rootChoices" :key="n.ip" :value="n.ip">{{ n.name }}</option>
                     </datalist>
@@ -287,8 +232,18 @@
                 <button v-if="fullPage" type="button" class="btn btn-sm btn-outline-secondary" @click="toggleBrowserFullscreen">
                     {{ isFs ? L("Exit full screen", "ออกจากเต็มจอ") : L("Full screen", "เต็มจอ") }}
                 </button>
-                <button v-if="fullPage" type="button" class="btn btn-sm" :class="dataPanelOpen ? 'btn-primary' : 'btn-outline-secondary'" @click="toggleDataPanel">
-                    {{ L("Map data", "ข้อมูลแผนที่") }}
+                <button v-if="fullPage" type="button" class="btn btn-sm" :class="dataPanelOpen ? 'btn-primary' : 'btn-outline-secondary'" :aria-pressed="dataPanelOpen" :title="L('Import cfg, run LLDP/CDP discovery, manage manual uplinks', 'นำเข้า cfg, ค้นพบ LLDP/CDP, จัดการเส้นที่กำหนดเอง')" @click="toggleDataPanel">
+                    {{ L("Auto map", "แผนที่อัตโนมัติ") }}
+                </button>
+                <button
+                    v-if="fullPage"
+                    type="button"
+                    class="btn btn-sm btn-outline-danger"
+                    :disabled="busy || running || !hasAuto"
+                    :title="L('Remove cfg parents and LLDP/CDP links (manual uplinks are kept)', 'ลบ parents จาก cfg และเส้น LLDP/CDP (เส้นที่กำหนดเองจะยังอยู่)')"
+                    @click="clearAuto"
+                >
+                    {{ L("Clear auto map", "ล้างแผนที่อัตโนมัติ") }}
                 </button>
                 <!-- === TOPOLOGY_DEMO begin (removable) === -->
                 <button
@@ -507,12 +462,6 @@ function isIpv4(s) {
 }
 
 /** Shorten in the middle: device names usually differ at the end (floor, number). */
-/** Last two IPv4 octets for compact lists, e.g. 192.168.201.4 → 201.4 */
-function shortIp(ip) {
-    const p = String(ip || "").split(".");
-    return p.length === 4 ? `${p[2]}.${p[3]}` : String(ip || "");
-}
-
 function shortName(name, max) {
     const s = String(name);
     if (s.length <= max) {
@@ -566,7 +515,7 @@ function sanitizeEdges(raw) {
 }
 
 const THEMES = [
-    { id: "cyber", en: "Enterprise", th: "มาตรฐานองค์กร" },
+    { id: "cyber", en: "Standard", th: "มาตรฐาน" },
     { id: "tree", en: "Hierarchy", th: "ลำดับชั้น" },
     { id: "web", en: "Radial", th: "รัศมี" },
     { id: "neural", en: "Mesh", th: "โครงข่าย" },
@@ -1250,14 +1199,9 @@ export default {
             userMoved: false,
             handlers: null,
             ro: null,
-            upForm: { childIp: "", parentIp: "", localPort: "", parentPort: "", note: "" },
-            parentQuery: "",
-            childQuery: "",
-            parentOpen: false,
-            childOpen: false,
+            editId: "", // id of the manual uplink being edited in the list ("" = none)
+            editForm: { childIp: "", parentIp: "", localPort: "", parentPort: "", note: "" },
             uplinkFilter: "",
-            uplinkPage: 0,
-            uplinkPageSize: 25,
             uplinksExpanded: false,
             showUnlinked: false,
             upMsg: null,
@@ -1696,23 +1640,9 @@ export default {
             return s;
         },
 
-        parentChoices() {
-            const q = String(this.parentQuery || "").trim().toLowerCase();
-            let list = this.graphNodes;
-            if (q) {
-                list = list.filter((n) => n.ip.includes(q) || String(n.name || "").toLowerCase().includes(q));
-            }
-            return list.slice().sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })).slice(0, 80);
-        },
-
-        childChoices() {
-            const q = String(this.childQuery || "").trim().toLowerCase();
-            const parent = this.upForm.parentIp;
-            let list = this.graphNodes.filter((n) => n.ip !== parent);
-            if (q) {
-                list = list.filter((n) => n.ip.includes(q) || String(n.name || "").toLowerCase().includes(q));
-            }
-            return list.slice().sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })).slice(0, 80);
+        /** Something the auto map (cfg import / LLDP-CDP discovery) can clear */
+        hasAuto() {
+            return !!(this.topo && (this.topo.cfg || this.topo.discovery));
         },
 
         filteredUplinks() {
@@ -1785,9 +1715,6 @@ export default {
         rootIp() {
             this.userMoved = false;
         },
-        uplinkFilter() {
-            this.uplinkPage = 0;
-        },
         "$root.socket.connected"(connected) {
             if (connected) {
                 this.load();
@@ -1837,7 +1764,6 @@ export default {
             });
         };
         document.addEventListener("fullscreenchange", this._onFs);
-        document.addEventListener("pointerdown", this.onDocPointerDown, true);
     },
 
     beforeUnmount() {
@@ -1851,7 +1777,6 @@ export default {
         }
         this.ro?.disconnect();
         document.removeEventListener("fullscreenchange", this._onFs);
-        document.removeEventListener("pointerdown", this.onDocPointerDown, true);
     },
 
     methods: {
@@ -1965,145 +1890,71 @@ export default {
         },
 
 
-        onDocPointerDown(e) {
-            if (!this.parentOpen && !this.childOpen) {
-                return;
-            }
-            const t = e.target;
-            if (t && t.closest && t.closest(".topo-pick-list")) {
-                return;
-            }
-            // keep open only while interacting with the matching search box
-            if (this.parentOpen && t && t.closest && t.closest(".topo-parent-search")) {
-                return;
-            }
-            if (this.childOpen && t && t.closest && t.closest(".topo-child-search")) {
-                return;
-            }
-            this.parentOpen = false;
-            this.childOpen = false;
-        },
         toggleDataPanel() {
             this.dataPanelOpen = !this.dataPanelOpen;
-            // closing also dismisses pick lists
-            if (!this.dataPanelOpen) {
-                this.parentOpen = false;
-                this.childOpen = false;
-            }
         },
 
         onDataPanelToggle(e) {
             // Keep Vue state in sync with the native <details> open flag
             this.dataPanelOpen = !!(e && e.target && e.target.open);
-            if (!this.dataPanelOpen) {
-                this.parentOpen = false;
-                this.childOpen = false;
-            }
         },
 
-        shortIp(ip) {
-            return shortIp(ip);
-        },
-        /** Peers already linked to this IP (manual uplinks + graph edges). */
-        peersOf(ip) {
-            const peers = new Set();
-            for (const u of this.uplinks || []) {
-                if (u.parentIp === ip && u.childIp) {
-                    peers.add(u.childIp);
-                } else if (u.childIp === ip && u.parentIp) {
-                    peers.add(u.parentIp);
-                }
-            }
-            for (const e of this.graphEdges || []) {
-                if (e.a === ip) {
-                    peers.add(e.b);
-                } else if (e.b === ip) {
-                    peers.add(e.a);
-                }
-            }
-            return [ ...peers ];
-        },
-
-        peerLabel(ip) {
-            const n = this.nodeByIp.get(ip);
-            const parts = String(ip || "").split(".");
-            const short = parts.length === 4 ? `${parts[2]}.${parts[3]}` : ip;
-            const nm = n ? shortName(n.name, 12) : "";
-            return nm ? `${short} (${nm})` : short;
-        },
-
-        /**
-         * Compact line under a picker row.
-         * Few peers: show them. Many (dozens/hundreds): show count + 2 examples only.
-         */
-        linkSummary(ip) {
-            const peers = this.peersOf(ip);
-            if (!peers.length) {
-                return "";
-            }
-            const head = this.L("linked:", "ต่อกับ:");
-            if (peers.length <= 3) {
-                return `${head} ${peers.map((p) => this.peerLabel(p)).join(", ")}`;
-            }
-            if (peers.length <= 12) {
-                const shown = peers.slice(0, 2).map((p) => this.peerLabel(p)).join(", ");
-                return `${head} ${shown} · ${this.L("and", "และอีก")} ${peers.length - 2} ${this.L("more", "รายการ")}`;
-            }
-            // 100-scale: do not list names in the dropdown
-            return `${head} ${peers.length} ${this.L("devices", "รายการ")} — ${this.L("search to narrow", "พิมพ์ค้นหาเพื่อกรอง")}`;
-        },
-
-        /** Full peer list for tooltip (capped so title stays usable). */
-        linkSummaryTitle(ip) {
-            const peers = this.peersOf(ip);
-            if (peers.length <= 3) {
-                return "";
-            }
-            const cap = 20;
-            const lines = peers.slice(0, cap).map((p) => this.peerLabel(p));
-            if (peers.length > cap) {
-                lines.push("... +" + (peers.length - cap));
-            }
-            return lines.join("\n");
-        },
-
-
-        pickParent(n) {
-            this.upForm.parentIp = n.ip;
-            this.parentQuery = `${n.ip} ${n.name}`;
-            this.parentOpen = false;
-            // reset child when parent changes
-            this.upForm.childIp = "";
-            this.childQuery = "";
-            this.childOpen = false;
-        },
-
-        pickChild(n) {
-            this.upForm.childIp = n.ip;
-            this.childQuery = `${n.ip} ${n.name}`;
-            this.childOpen = false;
-        },
-
-        async saveUplink() {
-            this.upMsg = null;
-            // === TOPOLOGY_DEMO begin (removable) ===
-            if (this.demoOn) {
-                this.upMsg = { ok: false, text: this.L("Demo mode is local only — exit demo to edit real uplinks.", "โหมดจำลองแก้บน server ไม่ได้ — ปิด demo ก่อน") };
+        /** Remove everything the auto map produced (cfg parents + LLDP/CDP links); manual uplinks stay. */
+        async clearAuto() {
+            if (this.busy || this.running || !this.hasAuto) {
                 return;
             }
-            // === TOPOLOGY_DEMO end ===
-            const parentIp = String(this.upForm.parentIp || "").trim();
-            const childIp = String(this.upForm.childIp || "").trim();
+            if (!window.confirm(this.L("Clear the auto map (cfg parents + LLDP/CDP links)? Manual uplinks are kept.", "ล้างแผนที่อัตโนมัติ (parents จาก cfg + เส้น LLDP/CDP)? เส้นที่กำหนดเองจะยังอยู่"))) {
+                return;
+            }
+            this.busy = true;
+            try {
+                await this.call("clearTopology", "auto");
+                this.cfgMsg = null;
+                this.discMsg = "";
+            } catch (err) {
+                this.dataPanelOpen = true;
+                this.discMsg = err.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+
+        /** Picking a device from the suggestion list (not typing) searches at once. */
+        onSearchInput(e) {
+            if (!e.inputType || e.inputType === "insertReplacementText") {
+                this.search = e.target.value;
+                this.runSearch();
+            }
+        },
+
+        startEdit(u) {
+            this.upMsg = null;
+            this.editId = u.id;
+            this.editForm = { parentIp: u.parentIp, childIp: u.childIp, localPort: u.localPort || "", parentPort: u.parentPort || "", note: u.note || "" };
+        },
+
+        cancelEdit() {
+            this.editId = "";
+        },
+
+        async saveEdit() {
+            if (this.busy || !this.editId) {
+                return;
+            }
+            this.upMsg = null;
+            const parentIp = String(this.editForm.parentIp || "").trim();
+            const childIp = String(this.editForm.childIp || "").trim();
             const check = validateUplink(
                 parentIp,
                 childIp,
                 this.nameOf(parentIp),
                 this.nameOf(childIp),
-                this.uplinks
+                this.uplinks.filter((u) => u.id !== this.editId)
             );
             const hardText = {
                 missing_ip: this.L("Parent and child IP are required.", "ต้องระบุ IP แม่และลูก"),
-                self: this.L("Parent and child cannot be the same device.", "แม่กับลูกต้องไม่ใช้อุปกรณ์เดียวกัน"),
+                self: this.L("Parent and child cannot be the same device.", "แม่กับลูกต้องไม่ใช่อุปกรณ์เดียวกัน"),
                 duplicate: this.L("This parent → child link already exists.", "มีเส้นแม่ → ลูกคู่นี้แล้ว"),
                 cycle: this.L("This link would create a cycle (child already leads back to parent).", "เส้นนี้จะทำให้เกิดวงจร (ลูกชี้กลับไปหาแม่ได้)"),
             };
@@ -2112,39 +1963,18 @@ export default {
                 return;
             }
             const softText = {
-                inverted_hierarchy: this.L(
-                    "Warning: hierarchy looks inverted vs campus model (access → distribution → core).",
-                    "คำเตือน: ลำดับชั้นดูกลับด้านจากแบบ campus (access → distribution → core)"
-                ),
-                endpoint_parent: this.L(
-                    "Warning: parent looks like an endpoint (camera/DVR/PC); endpoints usually sit under access switches.",
-                    "คำเตือน: แม่ดูเป็น endpoint (กล้อง/DVR/PC) โดยปกติ endpoint อยู่ใต้สวิตช์ access"
-                ),
-                access_over_core: this.L(
-                    "Warning: access device as parent of core/router is unusual in hierarchical design.",
-                    "คำเตือน: ให้อุปกรณ์ access เป็นแม่ของ core/router ไม่ตรงแบบลำดับชั้นมาตรฐาน"
-                ),
-                reverse_exists: this.L(
-                    "Warning: the opposite direction (this child → parent) is already saved.",
-                    "คำเตือน: มีเส้นทิศตรงข้าม (ลูก→แม่นี้) บันทึกไว้แล้ว"
-                ),
+                inverted_hierarchy: this.L("Warning: hierarchy looks inverted vs campus model (access → distribution → core).", "คำเตือน: ลำดับชั้นดูกลับด้านจากแบบ campus (access → distribution → core)"),
+                endpoint_parent: this.L("Warning: parent looks like an endpoint (camera/DVR/PC).", "คำเตือน: แม่ดูเป็น endpoint (กล้อง/DVR/PC)"),
+                access_over_core: this.L("Warning: access device as parent of core/router is unusual.", "คำเตือน: ให้อุปกรณ์ access เป็นแม่ของ core/router ไม่ตรงแบบมาตรฐาน"),
+                reverse_exists: this.L("Warning: the opposite direction is already saved.", "คำเตือน: มีเส้นทิศตรงข้ามบันทึกไว้แล้ว"),
             };
             this.busy = true;
             try {
-                await this.call("upsertTopologyUplink", { ...this.upForm, parentIp, childIp });
-                let text = this.L("Uplink saved.", "บันทึกเส้นเชื่อมแล้ว");
-                const warns = (check.soft || []).map((k) => softText[k] || k).filter(Boolean);
-                if (warns.length) {
-                    text += " — " + warns.join(" ");
-                    this.upMsg = { ok: "warn", text };
-                } else {
-                    this.upMsg = { ok: true, text };
-                }
-                this.upForm = { childIp: "", parentIp: "", localPort: "", parentPort: "", note: "" };
-                this.parentQuery = "";
-                this.childQuery = "";
-                this.parentOpen = false;
-                this.childOpen = false;
+                await this.call("updateTopologyUplink", this.editId, { ...this.editForm, parentIp, childIp });
+                const warns = (check.soft || []).map((k) => softText[k] || k);
+                const text = this.L("Uplink updated.", "แก้ไขเส้นเชื่อมแล้ว") + (warns.length ? " — " + warns.join(" ") : "");
+                this.upMsg = { ok: warns.length ? "warn" : true, text };
+                this.editId = "";
             } catch (err) {
                 this.upMsg = { ok: false, text: err.message };
             } finally {
@@ -2159,6 +1989,9 @@ export default {
             this.busy = true;
             try {
                 await this.call("removeTopologyUplink", id);
+                if (this.editId === id) {
+                    this.editId = "";
+                }
             } catch (err) {
                 this.upMsg = { ok: false, text: err.message };
             } finally {
@@ -2387,14 +2220,6 @@ export default {
     overflow: auto;
     margin-bottom: 8px !important;
     padding: 10px 12px !important;
-}
-/* While IP pick lists are open, do not clip the dropdown */
-.topo-immersive .topo-data.pick-open,
-.topo-data.pick-open {
-    overflow: visible;
-    max-height: none;
-    position: relative;
-    z-index: 30;
 }
 .topo-stage {
     padding: 12px;
@@ -3213,65 +3038,35 @@ export default {
     }
 }
 
-.topo-pick-list {
-    position: absolute;
-    z-index: 1050;
-    top: 100%;
-    left: 0;
-    right: auto;
-    min-width: 100%;
-    width: max(100%, 280px);
-    max-height: min(280px, 50vh);
-    overflow-x: hidden;
-    overflow-y: auto;
-    margin-top: 2px;
-    border: 1px solid rgba(128, 128, 128, 0.35);
-    border-radius: 8px;
-    background: var(--bs-body-bg, #fff);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+.topo-uplink-table {
+    max-height: 240px;
+    overflow: auto;
 }
-.col-12.col-md-3 {
-    position: relative;
-    z-index: 1;
+.topo-data {
+    padding: 8px 12px !important;
+    margin-bottom: 6px;
 }
-.col-12.col-md-3:focus-within {
-    z-index: 40;
-}
-.topo-pick-item {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    width: 100%;
-    padding: 6px 10px;
-    border: 0;
-    border-bottom: 1px solid rgba(128, 128, 128, 0.12);
-    background: transparent;
-    color: inherit;
-    text-align: left;
+.topo-data > summary {
     cursor: pointer;
 }
-.topo-pick-item .mono {
+.topo-sec {
     font-weight: 600;
+    font-size: 14px;
 }
-.topo-pick-links {
-    display: block;
-    margin-top: 2px;
-    font-size: 11px;
-    color: #6c757d;
-    line-height: 1.25;
-    white-space: normal;
+.topo-w-community {
+    width: 150px;
 }
-.topo-pick-item:hover,
-.topo-pick-item.active {
-    background: rgba(37, 99, 235, 0.08);
+.topo-w-version {
+    width: 80px;
 }
-.topo-pick-empty {
-    padding: 8px 10px;
-    color: #888;
-    font-size: 12px;
+.topo-w-scope {
+    width: 210px;
 }
-.topo-uplink-table {
-    max-height: 280px;
+.topo-w-port {
+    width: 105px;
+}
+.topo-fail-list {
+    max-height: 110px;
     overflow: auto;
 }
 .node.unlinked .body {

@@ -309,7 +309,7 @@
                 </div>
                 <div class="col-12 col-md-6 col-xl-3">
                     <label class="form-label small mb-1">{{ L("Search name / IP", "ค้นหาชื่อ / IP") }}</label>
-                    <input v-model="f.q" type="search" class="form-control" :placeholder="L('e.g. 192.168.200 or CORE', 'เช่น 192.168.200 หรือ CORE')" />
+                    <NetworkSearchBox v-model="f.q" size="" :items="searchItems" :show-empty="false" :placeholder="L('e.g. 192.168.200 or CORE', 'เช่น 192.168.200 หรือ CORE')" @pick="f.q = $event.ip" />
                 </div>
                 <div class="col-6 col-md-3 col-xl-1">
                     <label class="form-label small mb-1">{{ L("Sort", "เรียง") }}</label>
@@ -330,18 +330,18 @@
                         <button type="button" class="btn btn-normal" :class="{ active: f.view === 'table' }" @click="f.view = 'table'">
                             {{ L("Table", "ตาราง") }}
                         </button>
-                        <button type="button" class="btn btn-normal" :class="{ active: f.view === 'map' }" @click="f.view = 'map'">
-                            {{ L("Map", "แผนที่") }}
-                        </button>
                     </div>
                 </div>
             </div>
             <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
                 <router-link
-                    class="btn btn-sm btn-outline-primary"
+                    class="btn btn-primary open-map-btn"
                     :to="{ path: '/network/map', query: currentQuery }"
                     :title="L('Open full-screen map', 'เปิดแผนที่เต็มจอ')"
                 >
+                    <svg class="open-map-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+                    </svg>
                     {{ L("Open full-screen map", "เปิดแผนที่เต็มจอ") }}
                 </router-link>
                 <button v-if="isFiltered" type="button" class="btn btn-sm btn-outline-secondary" @click="clearFilters">
@@ -361,11 +361,8 @@
             </div>
         </div>
 
-        <!-- Topology map (uses the group / tag / search scope; the status filter does not apply to it) -->
-        <NetworkTopologyMap v-if="f.view === 'map'" :rows="rows" />
-
-        <!-- Empty state -->
-        <div v-else-if="visibleRows.length === 0" class="shadow-box big-padding text-center text-secondary">
+        <!-- Empty state (the map has its own page: /network/map) -->
+        <div v-if="visibleRows.length === 0" class="shadow-box big-padding text-center text-secondary">
             {{ rows.length === 0 && !isFiltered ? L("No monitors yet", "ยังไม่มีมอนิเตอร์") : L("No device matches the filters", "ไม่พบอุปกรณ์ตามตัวกรอง") }}
         </div>
 
@@ -487,7 +484,7 @@ import Tag from "../components/Tag.vue";
 import HeartbeatBar from "../components/HeartbeatBar.vue";
 import Uptime from "../components/Uptime.vue";
 import NetworkBulkEdit from "../components/NetworkBulkEdit.vue";
-import NetworkTopologyMap from "../components/NetworkTopologyMap.vue";
+import NetworkSearchBox from "../components/NetworkSearchBox.vue";
 import { h } from "vue";
 import { UP, DOWN, PENDING, MAINTENANCE } from "../util.ts";
 
@@ -722,7 +719,7 @@ const InfoTip = {
 };
 
 export default {
-    components: { Tag, HeartbeatBar, Uptime, NetworkBulkEdit, NetworkTopologyMap, InfoTip },
+    components: { Tag, HeartbeatBar, Uptime, NetworkBulkEdit, NetworkSearchBox, InfoTip },
 
     data() {
         return {
@@ -831,6 +828,22 @@ export default {
             return ids;
         },
 
+        /** Suggestions for the search box: devices of the chosen group / tag (the typed text is matched inside the box). */
+        searchItems() {
+            const scope = this.groupScope;
+            const out = [];
+            for (const m of this.devices) {
+                if (scope && !scope.has(m.id)) {
+                    continue;
+                }
+                if (this.f.tag && !(m.tags || []).some((t) => t.name === this.f.tag)) {
+                    continue;
+                }
+                out.push({ ip: m.hostname || hostFromUrl(m.url) || "", name: m.name || "" });
+            }
+            return out;
+        },
+
         /** Devices in scope (group + tag + search), sorted. The status filter is NOT applied here, so counts stay meaningful. */
         rows() {
             const scope = this.groupScope;
@@ -843,14 +856,13 @@ export default {
                 if (this.f.tag && !(m.tags || []).some((t) => t.name === this.f.tag)) {
                     continue;
                 }
-                const row = this.buildRow(m);
-                if (q && !row.search.includes(q)) {
-                    continue;
-                }
-                out.push(row);
+                out.push(this.buildRow(m));
             }
-            out.sort(this.comparator);
-            return out;
+            // a complete IP that exists means exactly that device, not 192.168.200.2xx
+            const exact = /^\d{1,3}(\.\d{1,3}){3}$/.test(q) && out.some((r) => r.host === q);
+            const found = q ? out.filter((r) => (exact ? r.host === q : r.search.includes(q))) : out;
+            found.sort(this.comparator);
+            return found;
         },
 
         visibleRows() {
@@ -1420,7 +1432,7 @@ export default {
                 q: typeof q.q === "string" ? q.q : "",
                 sort: SORT_KEYS.includes(q.o) ? q.o : "status",
                 dir: q.r === "desc" ? "desc" : "asc",
-                view: q.v === "table" || q.v === "map" ? q.v : "tiles",
+                view: q.v === "table" ? "table" : "tiles", // old links with v=map fall back to tiles
                 density: q.d === "compact" || q.d === "comfortable" ? q.d : this.loadDensity(),
             };
         },
@@ -1939,6 +1951,20 @@ export default {
 </script>
 
 <style scoped>
+.open-map-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 18px;
+    font-size: 1rem;
+    font-weight: 700;
+    color: #fff;
+    box-shadow: 0 2px 8px rgba(34, 197, 94, 0.35);
+}
+.open-map-btn:hover {
+    color: #fff;
+    box-shadow: 0 4px 12px rgba(34, 197, 94, 0.5);
+}
 .network-dashboard {
     padding-left: 1.5rem;
     padding-right: 1.5rem;

@@ -34,8 +34,8 @@ const MAX_NEIGHBORS_PER_DEVICE = 512; // a misbehaving agent must not bloat the 
 
 /** @typedef {{ok: boolean, error?: string, sysName?: string, macs?: string[], neighbors?: object[], polledAt?: string, lastOkAt?: string}} DeviceResult */
 
-/** @type {{version: number, cfg: object|null, discovery: object|null, uplinks: object[]}} */
-let store = { version: 1, cfg: null, discovery: null, uplinks: [] };
+/** @type {{version: number, cfg: object|null, discovery: object|null, uplinks: object[], layout: Object<string, {x: number, y: number}>}} */
+let store = { version: 1, cfg: null, discovery: null, uplinks: [], layout: {} };
 
 /** @type {{startedAt: string, total: number, done: number, ok: number, failed: number, abort: boolean}|null} */
 let running = null;
@@ -64,6 +64,40 @@ function saveStore() {
 }
 
 /**
+ * @param {*} c css color from the browser
+ * @returns {string} "#rrggbb" (lower case) or "" when not a plain hex color
+ */
+function normalizeColor(c) {
+    const v = String(c || "").trim().toLowerCase();
+    return /^#[0-9a-f]{6}$/.test(v) ? v : "";
+}
+
+/**
+ * Keep only IPv4 -> {x, y} pairs with sane finite numbers.
+ * @param {*} raw layout object from disk or the browser
+ * @returns {Object<string, {x: number, y: number}>} clean layout
+ */
+function normalizeLayout(raw) {
+    const out = {};
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        return out;
+    }
+    let n = 0;
+    for (const [ ip, p ] of Object.entries(raw)) {
+        const x = Number(p?.x);
+        const y = Number(p?.y);
+        if (!core.isIpv4(ip) || !Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 1e6 || Math.abs(y) > 1e6) {
+            continue;
+        }
+        out[ip] = { x: Math.round(x), y: Math.round(y) };
+        if (++n >= 5000) {
+            break;
+        }
+    }
+    return out;
+}
+
+/**
  * @param {*} p edge-like object
  * @returns {boolean} true when it has {name, ip} strings
  */
@@ -81,7 +115,7 @@ function loadStore() {
     }
     try {
         const s = JSON.parse(raw.replace(/^\uFEFF/, ""));
-        const next = { version: 1, cfg: null, discovery: null, uplinks: [] };
+        const next = { version: 1, cfg: null, discovery: null, uplinks: [], layout: {} };
         if (s?.cfg && Array.isArray(s.cfg.edges)) {
             next.cfg = {
                 importedAt: String(s.cfg.importedAt || ""),
@@ -111,9 +145,11 @@ function loadStore() {
                     localPort: String(u.localPort || ""),
                     parentPort: String(u.parentPort || ""),
                     note: String(u.note || "").slice(0, 200),
+                    color: normalizeColor(u.color),
                 }))
                 .slice(0, 5000);
         }
+        next.layout = normalizeLayout(s?.layout);
         store = next;
         log.info("network-topology", `Loaded topology (${next.cfg ? next.cfg.edges.length : 0} cfg, ${next.discovery ? next.discovery.edges.length : 0} disc, ${next.uplinks.length} manual uplinks)`);
     } catch (e) {
@@ -166,6 +202,7 @@ function getView() {
         edges,
         counts,
         uplinks: (store.uplinks || []).slice(),
+        layout: store.layout || {},
         running: running && { startedAt: running.startedAt, total: running.total, done: running.done, ok: running.ok, failed: running.failed },
     };
 }
@@ -173,7 +210,7 @@ function getView() {
 /**
  * Normalize and validate one manual uplink row.
  * @param {object} u input
- * @returns {{id: string, childIp: string, parentIp: string, localPort: string, parentPort: string, note: string}}
+ * @returns {{id: string, childIp: string, parentIp: string, localPort: string, parentPort: string, note: string, color: string}}
  */
 function normalizeUplink(u) {
     const childIp = String(u?.childIp || "").trim();
@@ -191,7 +228,21 @@ function normalizeUplink(u) {
         localPort: String(u?.localPort || "").trim().slice(0, 64),
         parentPort: String(u?.parentPort || "").trim().slice(0, 64),
         note: String(u?.note || "").trim().slice(0, 200),
+        color: normalizeColor(u?.color),
     };
+}
+
+/**
+ * Save node positions of the editor (no topology push: nothing else depends on them).
+ * @param {Object<string, {x: number, y: number}>} positions ip -> position
+ * @param {boolean} replace true = drop every stored position first (auto layout)
+ * @returns {{count: number}} stored positions
+ */
+function setLayout(positions, replace) {
+    const clean = normalizeLayout(positions);
+    store.layout = replace ? clean : { ...(store.layout || {}), ...clean };
+    saveStore();
+    return { count: Object.keys(store.layout).length };
 }
 
 /**
@@ -240,6 +291,30 @@ function upsertUplink(u) {
         }
         list.push(row);
     }
+    store.uplinks = list;
+    saveStore();
+    pushTopology();
+    return { uplink: row };
+}
+
+/**
+ * Edit one existing uplink in place (keeps its id, so parent / child / ports / note can all change).
+ * @param {string} id uplink id
+ * @param {object} patch fields to change (childIp, parentIp, localPort, parentPort, note)
+ * @returns {{uplink: object}}
+ */
+function updateUplink(id, patch) {
+    const key = String(id || "");
+    const list = store.uplinks || [];
+    const i = list.findIndex((u) => u.id === key);
+    if (i < 0) {
+        throw new Error("Uplink not found");
+    }
+    const row = normalizeUplink({ ...list[i], ...(patch || {}), id: list[i].id });
+    if (list.some((u, j) => j !== i && u.childIp === row.childIp && u.parentIp === row.parentIp && u.localPort === row.localPort)) {
+        throw new Error("This uplink already exists");
+    }
+    list[i] = row;
     store.uplinks = list;
     saveStore();
     pushTopology();
@@ -612,21 +687,25 @@ function stopDiscovery() {
 }
 
 /**
- * @param {string} what "cfg" | "discovery" | "uplinks" | "all"
+ * @param {string} what "cfg" | "discovery" | "auto" (cfg + discovery, manual uplinks kept) | "uplinks" | "all"
  * @returns {void}
  */
 function clearTopology(what) {
-    if (what === "cfg" || what === "all") {
+    if (![ "cfg", "discovery", "auto", "uplinks", "all" ].includes(what)) {
+        throw new Error("Unknown target");
+    }
+    const touchesDiscovery = what === "discovery" || what === "auto" || what === "all";
+    if (running && touchesDiscovery) {
+        throw new Error("Stop the running discovery first"); // otherwise its result would come back after the clear
+    }
+    if (what === "cfg" || what === "auto" || what === "all") {
         store.cfg = null;
     }
-    if (what === "discovery" || what === "all") {
+    if (touchesDiscovery) {
         store.discovery = null;
     }
     if (what === "uplinks" || what === "all") {
         store.uplinks = [];
-    }
-    if (![ "cfg", "discovery", "uplinks", "all" ].includes(what)) {
-        throw new Error("Unknown target");
     }
     saveStore();
     pushTopology();
@@ -671,8 +750,10 @@ function registerTopologyApi() {
             clearTopology(what);
             return {};
         });
+        on(socket, "setTopologyLayout", (_s, positions, replace) => setLayout(positions, !!replace));
         on(socket, "setTopologyUplinks", (_s, list) => setUplinks(list || []));
         on(socket, "upsertTopologyUplink", (_s, u) => upsertUplink(u || {}));
+        on(socket, "updateTopologyUplink", (_s, id, patch) => updateUplink(String(id || ""), patch || {}));
         on(socket, "removeTopologyUplink", (_s, id) => removeUplink(String(id || "")));
     };
     io.on("connection", bind);
@@ -692,7 +773,9 @@ module.exports = {
     clearTopology,
     setUplinks,
     upsertUplink,
+    updateUplink,
     removeUplink,
+    setLayout,
     // exported for tests
     _pollDevice: pollDevice,
 };
