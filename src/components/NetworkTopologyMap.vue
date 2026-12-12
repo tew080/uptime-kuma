@@ -198,10 +198,7 @@
                     </button>
                 </div>
                 <form class="topo-search" @submit.prevent="runSearch">
-                    <input v-model="search" list="topo-find-list" class="form-control form-control-sm" @input="onSearchInput" :class="{ 'is-invalid': searchMiss }" :placeholder="L('Find name or IP…', 'ค้นหาชื่อหรือ IP…')" :aria-label="L('Find device', 'ค้นหาอุปกรณ์')" />
-                    <datalist id="topo-find-list">
-                        <option v-for="n in rootChoices" :key="n.ip" :value="n.ip">{{ n.name }}</option>
-                    </datalist>
+                    <NetworkSearchBox v-model="search" :items="rootChoices" :invalid="searchMiss" :placeholder="L('Find name or IP…', 'ค้นหาชื่อหรือ IP…')" @pick="onSearchPick" />
                     <button type="submit" class="btn btn-sm btn-outline-secondary">{{ L("Find", "ค้นหา") }}</button>
                 </form>
                 <select v-model="rootIp" class="form-select form-select-sm topo-pick" :title="L('Root device', 'อุปกรณ์จุดเริ่มต้น')" :aria-label="L('Root device', 'อุปกรณ์จุดเริ่มต้น')">
@@ -291,16 +288,18 @@
                                 <path v-for="(d, i) in decorPaths" :key="theme + i" :d="d" />
                             </g>
                             <g :key="'edges-' + layoutRev" class="edges">
-                                <path
-                                    v-for="e in drawEdges"
-                                    :key="e.key"
-                                    :d="e.d"
-                                    class="edge"
-                                    :class="['e-' + e.state, { down: e.down, sel: e.sel, dim: e.dim, tree: e.tree }]"
-                                    :style="e.style"
-                                >
-                                    <title>{{ e.title }}</title>
-                                </path>
+                                <template v-for="e in drawEdges" :key="e.key">
+                                    <!-- colour picked in the editor: a coloured band under the link, so status colour / dashes on top stay readable -->
+                                    <path v-if="e.color" :d="e.d" class="edge-tint" :class="{ dim: e.dim }" :style="{ stroke: e.color }" />
+                                    <path
+                                        :d="e.d"
+                                        class="edge"
+                                        :class="['e-' + e.state, { down: e.down, sel: e.sel, dim: e.dim, tree: e.tree }]"
+                                        :style="e.style"
+                                    >
+                                        <title>{{ e.title }}</title>
+                                    </path>
+                                </template>
                             </g>
                             <g v-if="animate" :key="'pulses-' + layoutRev" class="pulses">
                                 <path v-for="p in pulses" :key="p.key" :d="p.d" pathLength="100" class="pulse" :class="{ sel: p.sel }" :style="p.style" />
@@ -362,6 +361,7 @@
                             <span><i class="lg lg-down"></i>{{ L("next to a down device (link itself is not tested)", "ต่อกับอุปกรณ์ที่ล่ม (ไม่ได้ตรวจตัวสาย)") }}</span>
                             <span><i class="lg lg-linked"></i>{{ L("has a link (manual / cfg / discovery)", "มีเส้นเชื่อมแล้ว (มือ / cfg / discovery)") }}</span>
                             <span><i class="lg lg-unlinked"></i>{{ L("not linked yet", "ยังไม่ได้จัดเส้นเชื่อม") }}</span>
+                            <span v-if="hasTint"><i class="lg lg-tint"></i>{{ L("coloured band = colour chosen in the editor (status colour stays on top)", "แถบสีใต้เส้น = สีที่เลือกในหน้าแก้ไข (สีสถานะยังอยู่บนสุด)") }}</span>
                             <span v-if="animate">{{ L("Moving dots are decoration, not traffic", "จุดวิ่งเป็นอนิเมชั่น ไม่ใช่ปริมาณทราฟฟิก") }}</span>
                         </div>
                     </div>
@@ -427,6 +427,7 @@
 
 <script>
 import { markRaw } from "vue";
+import NetworkSearchBox from "./NetworkSearchBox.vue";
 // === TOPOLOGY_DEMO begin (removable) ===
 import { buildTopologyDemo } from "../utils/NetworkTopologyDemo.js";
 // === TOPOLOGY_DEMO end ===
@@ -515,11 +516,18 @@ function sanitizeEdges(raw) {
 }
 
 const THEMES = [
-    { id: "cyber", en: "Standard", th: "มาตรฐาน" },
+    { id: "cyber", en: "Enterprise", th: "มาตรฐาน" },
     { id: "tree", en: "Hierarchy", th: "ลำดับชั้น" },
     { id: "web", en: "Radial", th: "รัศมี" },
     { id: "neural", en: "Mesh", th: "โครงข่าย" },
 ];
+
+const THEME_IDS = THEMES.map((t) => t.id);
+
+/** Any saved / unknown id (e.g. the old "standard") falls back to the standard layout instead of an unhandled one. */
+function themeOf(id) {
+    return THEME_IDS.includes(id) ? id : "cyber";
+}
 
 /**
  * @param {string[]} statuses status keys of the monitors that share one IP
@@ -1170,6 +1178,8 @@ function writePref(key, value) {
 }
 
 export default {
+    components: { NetworkSearchBox },
+
     props: {
         /** Device rows of the dashboard (the current group / tag / search scope) */
         rows: { type: Array, default: () => [] },
@@ -1211,7 +1221,7 @@ export default {
             demoOn: false,
             demoPack: null, // { rows, edges, uplinks, meta }
             // === TOPOLOGY_DEMO end ===
-            theme: readPref(THEME_KEY, "cyber"),
+            theme: themeOf(readPref(THEME_KEY, "cyber")),
             animate: readPref(ANIMATE_KEY, "0") === "1",
             layout: markRaw(buildLayout("web", [], [], "")),
             layoutRev: 0,
@@ -1415,6 +1425,21 @@ export default {
                 });
         },
 
+        /** Colour chosen in the editor, by link (manual uplinks only) */
+        tintOf() {
+            const m = new Map();
+            for (const u of this.uplinks) {
+                if (u && u.color && /^#[0-9a-f]{6}$/i.test(u.color)) {
+                    m.set(edgeKey(u.parentIp, u.childIp), u.color);
+                }
+            }
+            return m;
+        },
+
+        hasTint() {
+            return this.drawEdges.some((e) => e.color);
+        },
+
         drawEdges() {
             const out = [];
             const { pos, tree, parentOf, theme } = this.layout;
@@ -1440,6 +1465,7 @@ export default {
                 const ports = e.ports.map((p) => `${na.name} ${p.aPort || "?"} ↔ ${nb.name} ${p.bPort || "?"}`);
                 out.push({
                     key: edgeKey(e.a, e.b),
+                    color: this.tintOf.get(edgeKey(e.a, e.b)) || "",
                     d: edgePath(theme, p1, p2, isTree),
                     state: e.state,
                     down: na.status === "down" || nb.status === "down",
@@ -1920,12 +1946,10 @@ export default {
             }
         },
 
-        /** Picking a device from the suggestion list (not typing) searches at once. */
-        onSearchInput(e) {
-            if (!e.inputType || e.inputType === "insertReplacementText") {
-                this.search = e.target.value;
-                this.runSearch();
-            }
+        /** Picking a device from the suggestion list searches at once. */
+        onSearchPick(n) {
+            this.search = n.ip;
+            this.runSearch();
         },
 
         startEdit(u) {
@@ -2020,7 +2044,7 @@ export default {
         // ── view ──
         relayout() {
             const name = (ip) => this.nodeByIp.get(ip)?.name || ip;
-            this.layout = markRaw(buildLayout(this.theme, this.mapIps, this.graphEdges, this.rootIp, name, this.size));
+            this.layout = markRaw(buildLayout(themeOf(this.theme), this.mapIps, this.graphEdges, this.rootIp, name, this.size));
             this.layoutRev++;
             if (!this.userMoved) {
                 this.fit();
@@ -2067,8 +2091,8 @@ export default {
         },
 
         setTheme(id) {
-            this.theme = id;
-            writePref(THEME_KEY, id);
+            this.theme = themeOf(id);
+            writePref(THEME_KEY, this.theme);
         },
 
         toggleAnimate() {
@@ -2350,6 +2374,12 @@ export default {
     border-top-style: dashed;
     color: #f8a306;
 }
+.lg-tint {
+    height: 3px;
+    border-top: 0;
+    background: var(--edge-main);
+    box-shadow: 0 0 0 3px rgba(147, 51, 234, 0.45);
+}
 .topo-body {
     display: flex;
     gap: 12px;
@@ -2527,9 +2557,20 @@ export default {
     stroke: #f8a306;
     stroke-dasharray: 7 4;
 }
+.edge-tint {
+    fill: none;
+    stroke-width: calc(6px * var(--z));
+    stroke-linecap: round;
+    opacity: 0.55;
+    pointer-events: none;
+    transition: opacity 0.2s ease;
+}
+.edge-tint.dim {
+    opacity: 0.06;
+}
 .edge.down {
     stroke: #ff4d5e;
-    animation: alarm 1.2s ease-in-out infinite;
+    animation: alarm 1s ease-in-out infinite;
 }
 .edge.dim {
     opacity: 0.08;
@@ -2543,8 +2584,12 @@ export default {
     stroke: #ff4d5e;
 }
 @keyframes alarm {
+    0%,
+    100% {
+        opacity: 1;
+    }
     50% {
-        opacity: 0.35;
+        opacity: 0.2;
     }
 }
 
@@ -2729,15 +2774,7 @@ export default {
 .topo-canvas.still .ambient {
     display: none;
 }
-/* a down device keeps its attention ripple even with decoration off (unless the OS asks for reduced motion) */
-@media (prefers-reduced-motion: no-preference) {
-    .topo-canvas.still .ripple {
-        animation: ripple 2s ease-out infinite !important;
-    }
-    .topo-canvas.still .ripple.late {
-        animation-delay: 1s !important;
-    }
-}
+/* the Animation button switches every blinking / moving effect (red ripple, red links, green pulse) */
 
 @media (max-width: 991px) {
     .topo-body {
@@ -2839,7 +2876,7 @@ export default {
     gap: 4px;
     margin: 0 0 0 auto;
 }
-.topo-search input {
+.topo-search .nsb {
     width: 200px;
 }
 .lg-down {

@@ -6,8 +6,8 @@
                 <div class="text-secondary small">
                     {{
                         L(
-                            "Drag nodes to place · Click parent then child to link · Or drag from parent to child",
-                            "ลากโหนดจัดตำแหน่ง · คลิกแม่แล้วคลิกลูกเพื่อเชื่อม · หรือลากจากแม่ไปลูก"
+                            "Drag nodes to place · Click parent then child to link · Or drag from parent to child · Shift+drag the background to box-select",
+                            "ลากโหนดจัดตำแหน่ง · คลิกแม่แล้วคลิกลูกเพื่อเชื่อม · หรือลากจากแม่ไปลูก · Shift+ลากพื้นหลังเพื่อครอบเลือกหลายตัว"
                         )
                     }}
                 </div>
@@ -44,6 +44,16 @@
                         {{ L("Draw uplink", "วาดเส้นแม่→ลูก") }}
                     </button>
                 </div>
+                <button
+                    type="button"
+                    class="btn btn-sm"
+                    :class="boxMode ? 'btn-primary' : 'btn-outline-secondary'"
+                    :aria-pressed="boxMode"
+                    :title="L('Drag a box over the background to select several devices, then drag one of them to move the group (Shift + drag does the same)', 'ลากกรอบบนพื้นหลังเพื่อเลือกหลายตัว แล้วลากตัวใดตัวหนึ่งเพื่อย้ายทั้งกลุ่ม (กด Shift ค้างแล้วลากก็ได้)')"
+                    @click="toggleBox"
+                >
+                    {{ L("Box select", "ครอบเลือก") }}
+                </button>
                 <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!pendingParent" @click="cancelPending">
                     {{ L("Cancel parent pick", "ยกเลิกการเลือกแม่") }}
                 </button>
@@ -68,7 +78,7 @@
                     @enter="locateFirst"
                 />
                 <span class="small text-secondary ms-auto">
-                    {{ L("Draft links", "เส้นร่าง") }}: <b>{{ drafts.length }}</b>
+                    {{ L("Links", "เส้นเชื่อม") }}: <b>{{ drafts.length }}</b>
                     · {{ L("devices", "อุปกรณ์") }}: <b>{{ nodes.length }}</b>
                 </span>
             </div>
@@ -78,12 +88,17 @@
                 {{ nameOf(pendingParent) }}
                 — {{ L("now click the child", "จากนั้นคลิกลูก") }}
             </div>
+            <div v-if="groupIps.length" class="small mt-2 text-primary">
+                {{ L("Selected devices:", "เลือกอยู่:") }} <b>{{ groupIps.length }}</b>
+                — {{ L("drag one of them to move the group", "ลากตัวใดตัวหนึ่งเพื่อย้ายทั้งกลุ่ม") }}
+                <button type="button" class="btn btn-sm btn-outline-secondary py-0 ms-1" @click="groupIps = []">{{ L("Clear selection", "ล้างการเลือก") }}</button>
+            </div>
             <div v-if="msg" class="small mt-2" :class="msg.ok ? 'text-primary' : 'text-danger'">{{ msg.text }}</div>
         </div>
 
         <div class="edit-body">
             <div class="edit-canvas shadow-box" ref="canvas" @wheel.prevent="onWheel" @pointerdown="onCanvasDown">
-                <svg :width="size.w" :height="size.h" class="edit-svg">
+                <svg :width="size.w" :height="size.h" class="edit-svg" :class="{ live: animate }">
                     <g :transform="`translate(${view.x},${view.y}) scale(${view.k})`">
                         <!-- draft edges -->
                         <g class="edges">
@@ -127,6 +142,7 @@
                                     dim: filterQ && !matchFilter(n),
                                     ok: dropIp === n.ip || flashIp === n.ip,
                                     located: locateIp === n.ip,
+                                    grouped: groupSet.has(n.ip),
                                 },
                             ]"
                             :transform="`translate(${posOf(n.ip).x},${posOf(n.ip).y})`"
@@ -134,6 +150,8 @@
                             @click.stop="onNodeClick(n)"
                         >
                             <title>{{ n.name }} · {{ n.ip }}</title>
+                            <circle v-if="animate && n.status === 'down'" class="alert-ring" r="14" />
+                            <circle v-if="animate && n.status === 'down'" class="alert-ring late" r="14" />
                             <circle class="halo" r="18" />
                             <template v-if="locateIp === n.ip">
                                 <circle class="locate-ring" r="16" />
@@ -147,11 +165,17 @@
                         </g>
                     </g>
                 </svg>
+                <div v-if="box" class="marquee" :style="{ left: box.x + 'px', top: box.y + 'px', width: box.w + 'px', height: box.h + 'px' }"></div>
                 <div v-if="!nodes.length" class="edit-empty">{{ L("No device with an IPv4 address.", "ไม่มีอุปกรณ์ที่มี IPv4") }}</div>
 
-                <button v-if="!sideOpen" type="button" class="side-tab btn btn-sm btn-outline-secondary" @pointerdown.stop @click="toggleSide">
-                    < {{ L("Draft uplinks", "เส้นเชื่อมร่าง") }} ({{ drafts.length }})
-                </button>
+                <div v-if="!sideOpen" class="side-float" @pointerdown.stop>
+                    <button type="button" class="side-tab btn btn-sm btn-outline-secondary" @click="toggleSide">
+                        &lt; {{ L("Uplink list", "รายการเส้นเชื่อม") }} ({{ drafts.length }})
+                    </button>
+                    <button type="button" class="btn btn-sm btn-primary" :disabled="busy || available === false" @click="saveAll">
+                        {{ busy ? L("Saving…", "กำลังบันทึก…") : L("Save uplinks", "บันทึกเส้นเชื่อม") }}
+                    </button>
+                </div>
 
                 <!-- click an edge: colour / ports / note / delete -->
                 <div v-if="editEdge" class="edge-pop shadow-box" :style="{ left: pop.x + 'px', top: pop.y + 'px' }" @pointerdown.stop @wheel.stop>
@@ -200,7 +224,7 @@
 
             <aside v-show="sideOpen" class="edit-side shadow-box">
                 <div class="d-flex align-items-center justify-content-between mb-1">
-                    <h5 class="mb-0">{{ L("Draft uplinks", "เส้นเชื่อมร่าง") }}</h5>
+                    <h5 class="mb-0">{{ L("Uplink list", "รายการเส้นเชื่อม") }}</h5>
                     <button type="button" class="btn btn-sm btn-outline-secondary py-0" :title="L('Collapse panel', 'พับเก็บแผงข้าง')" @click="toggleSide"> > </button>
                 </div>
                 <p class="text-secondary small mb-2">
@@ -224,7 +248,7 @@
                 </div>
 
                 <div class="draft-list">
-                    <div v-if="!drafts.length" class="text-secondary small">{{ L("No draft links yet.", "ยังไม่มีเส้นร่าง") }}</div>
+                    <div v-if="!drafts.length" class="text-secondary small">{{ L("No links yet.", "ยังไม่มีเส้นเชื่อม") }}</div>
                     <div
                         v-for="d in drafts"
                         :key="d.id"
@@ -265,7 +289,7 @@
                         {{ busy ? L("Saving…", "กำลังบันทึก…") : L("Save uplinks", "บันทึกเส้นเชื่อม") }}
                     </button>
                     <button type="button" class="btn btn-outline-secondary" :disabled="busy || !drafts.length" @click="drafts = []">
-                        {{ L("Clear draft list", "ล้างรายการร่าง") }}
+                        {{ L("Clear all links", "ล้างรายการทั้งหมด") }}
                     </button>
                     <button type="button" class="btn btn-outline-danger" :disabled="busy || available === false" @click="loadFromServer">
                         {{ L("Reload from server", "โหลดใหม่จาก server") }}
@@ -442,6 +466,9 @@ export default {
             busy: false,
             msg: null,
             filterQ: "",
+            boxMode: false, // background drag = box select instead of pan
+            box: null, // { x, y, w, h } rubber box in canvas px
+            groupIps: [], // devices selected with the box: they move together
             animate: readAnimate(),
             locateIp: "", // device just found with the filter box
             locateTimer: null,
@@ -491,6 +518,10 @@ export default {
 
         nodeByIp() {
             return new Map(this.nodes.map((n) => [ n.ip, n ]));
+        },
+
+        groupSet() {
+            return new Set(this.groupIps);
         },
 
         filledRows() {
@@ -933,6 +964,7 @@ export default {
 
         onKeyDown(e) {
             if (e.key === "Escape") {
+                this.groupIps = [];
                 this.selectedEdge = "";
                 this.cancelPending();
             }
@@ -992,6 +1024,14 @@ export default {
                 ? this.L(`Skipped ${errors.length}: `, `ข้าม ${errors.length} เส้น: `) + errors.slice(0, 3).join(" · ") + (errors.length > 3 ? " …" : "")
                 : "";
             this.msg = { ok: !errors.length, text: [ head, tail ].filter(Boolean).join(" ") };
+        },
+
+        toggleBox() {
+            this.boxMode = !this.boxMode;
+            if (this.boxMode) {
+                this.mode = "move";
+                this.cancelPending();
+            }
         },
 
         toggleAnimate() {
@@ -1124,9 +1164,23 @@ export default {
             e.currentTarget?.setPointerCapture?.(e.pointerId);
             this.selectedIp = n.ip;
             if (this.mode === "move") {
+                if (e.shiftKey || e.ctrlKey || e.metaKey) {
+                    // add / remove one device of the selected group
+                    this.groupIps = this.groupSet.has(n.ip) ? this.groupIps.filter((ip) => ip !== n.ip) : [ ...this.groupIps, n.ip ];
+                    return;
+                }
+                if (this.boxMode && !this.groupSet.has(n.ip)) {
+                    this.groupIps = [ n.ip ];
+                }
+                // a device of the group drags the whole group, any other device drags alone
+                const ips = this.groupSet.has(n.ip) ? this.groupIps.slice() : [ n.ip ];
+                const starts = {};
+                for (const ip of ips) {
+                    const p = this.posOf(ip);
+                    starts[ip] = { x: p.x, y: p.y };
+                }
                 const w = this.screenToWorld(e.clientX, e.clientY);
-                const p = this.posOf(n.ip);
-                this.drag = { kind: "node", ip: n.ip, ox: w.x - p.x, oy: w.y - p.y, moved: false };
+                this.drag = { kind: "node", ips, starts, wx: w.x, wy: w.y, moved: false };
                 return;
             }
             // link mode: start rubber-band from this node
@@ -1141,14 +1195,32 @@ export default {
             }
             // pan background (also closes the edge popover)
             this.selectedEdge = "";
-            this.drag = { kind: "pan", sx: e.clientX, sy: e.clientY, vx: this.view.x, vy: this.view.y };
+            if (this.boxMode || e.shiftKey) {
+                const r = this.$refs.canvas.getBoundingClientRect();
+                const x0 = e.clientX - r.left;
+                const y0 = e.clientY - r.top;
+                this.drag = { kind: "box", x0, y0, add: e.ctrlKey || e.metaKey };
+                this.box = { x: x0, y: y0, w: 0, h: 0 };
+                return;
+            }
+            this.drag = { kind: "pan", sx: e.clientX, sy: e.clientY, vx: this.view.x, vy: this.view.y, moved: false };
         },
 
         onPointerMove(e) {
             if (!this.drag) {
                 return;
             }
+            if (this.drag.kind === "box") {
+                const r = this.$refs.canvas.getBoundingClientRect();
+                const x1 = e.clientX - r.left;
+                const y1 = e.clientY - r.top;
+                this.box = { x: Math.min(this.drag.x0, x1), y: Math.min(this.drag.y0, y1), w: Math.abs(x1 - this.drag.x0), h: Math.abs(y1 - this.drag.y0) };
+                return;
+            }
             if (this.drag.kind === "pan") {
+                if (Math.abs(e.clientX - this.drag.sx) + Math.abs(e.clientY - this.drag.sy) > 3) {
+                    this.drag.moved = true;
+                }
                 this.view = {
                     ...this.view,
                     x: this.drag.vx + (e.clientX - this.drag.sx),
@@ -1158,10 +1230,13 @@ export default {
             }
             if (this.drag.kind === "node") {
                 const w = this.screenToWorld(e.clientX, e.clientY);
-                this.pos = {
-                    ...this.pos,
-                    [this.drag.ip]: { x: w.x - this.drag.ox, y: w.y - this.drag.oy },
-                };
+                const dx = w.x - this.drag.wx;
+                const dy = w.y - this.drag.wy;
+                const next = { ...this.pos };
+                for (const ip of this.drag.ips) {
+                    next[ip] = { x: this.drag.starts[ip].x + dx, y: this.drag.starts[ip].y + dy };
+                }
+                this.pos = next;
                 this.drag.moved = true;
                 return;
             }
@@ -1192,11 +1267,44 @@ export default {
                 }
             }
             if (this.drag.kind === "node" && this.drag.moved) {
-                this.queueLayoutSave(this.drag.ip);
+                for (const ip of this.drag.ips) {
+                    this.queueLayoutSave(ip);
+                }
+            }
+            if (this.drag.kind === "pan" && !this.drag.moved) {
+                this.groupIps = []; // a plain click on the background clears the selection
+            }
+            if (this.drag.kind === "box") {
+                this.finishBox();
             }
             this.drag = null;
             this.linkDrag = null;
             this.dropIp = "";
+        },
+
+        /** Select the devices inside the rubber box (Ctrl / Cmd adds to the current selection). */
+        finishBox() {
+            const b = this.box;
+            const add = this.drag.add;
+            this.box = null;
+            if (!b || (b.w < 4 && b.h < 4)) {
+                if (!add) {
+                    this.groupIps = [];
+                }
+                return;
+            }
+            const x0 = (b.x - this.view.x) / this.view.k;
+            const x1 = (b.x + b.w - this.view.x) / this.view.k;
+            const y0 = (b.y - this.view.y) / this.view.k;
+            const y1 = (b.y + b.h - this.view.y) / this.view.k;
+            const inside = this.nodes.filter((n) => {
+                const p = this.posOf(n.ip);
+                return p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1;
+            }).map((n) => n.ip);
+            this.groupIps = add ? [ ...new Set([ ...this.groupIps, ...inside ]) ] : inside;
+            this.msg = inside.length
+                ? { ok: true, text: this.L(`Selected ${inside.length} device(s). Drag one to move them together.`, `เลือก ${inside.length} ตัว ลากตัวใดตัวหนึ่งเพื่อย้ายทั้งกลุ่ม`) }
+                : { ok: false, text: this.L("No device inside the box.", "ไม่มีอุปกรณ์ในกรอบ") };
         },
 
         onWheel(e) {
@@ -1381,10 +1489,16 @@ export default {
     padding-left: 6px;
     padding-right: 6px;
 }
-.side-tab {
+.side-float {
     position: absolute;
     top: 8px;
     right: 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+}
+.side-tab {
     background: var(--bs-body-bg, #fff);
 }
 /* the fixed white background above must not hide the hover text (it turned the button blank) */
@@ -1515,6 +1629,51 @@ export default {
 }
 .node.located {
     opacity: 1;
+}
+.node.grouped .body {
+    stroke: #f59e0b;
+    stroke-width: 3.5;
+}
+.node.grouped .halo {
+    fill: #f59e0b;
+    opacity: 0.35;
+}
+.marquee {
+    position: absolute;
+    z-index: 4;
+    border: 1.5px dashed #2563eb;
+    background: rgba(37, 99, 235, 0.12);
+    pointer-events: none;
+}
+/* Animation button: red devices ripple, green devices breathe (same switch as the map page) */
+.node .alert-ring {
+    fill: none;
+    stroke: #ef4444;
+    stroke-width: 2;
+    opacity: 0;
+    pointer-events: none;
+    animation: alert-ripple 2s ease-out infinite;
+}
+.node .alert-ring.late {
+    animation-delay: 1s;
+}
+.live .node.s-up .halo {
+    animation: halo-breathe 3.2s ease-in-out infinite;
+}
+@keyframes alert-ripple {
+    0% {
+        opacity: 0.9;
+        transform: scale(0.8);
+    }
+    100% {
+        opacity: 0;
+        transform: scale(2.8);
+    }
+}
+@keyframes halo-breathe {
+    50% {
+        opacity: 0.5;
+    }
 }
 .node .locate-ring {
     fill: none;
