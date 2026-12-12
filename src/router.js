@@ -7,6 +7,7 @@ import DashboardHome from "./pages/DashboardHome.vue";
 import NetworkDashboard from "./pages/NetworkDashboard.vue";
 import NetworkDetails from "./pages/NetworkDetails.vue";
 import NetworkMapPage from "./pages/NetworkMapPage.vue";
+import NetworkTopologyEditPage from "./pages/NetworkTopologyEditPage.vue";
 import Details from "./pages/Details.vue";
 import EditMonitor from "./pages/EditMonitor.vue";
 import EditMaintenance from "./pages/EditMaintenance.vue";
@@ -174,6 +175,10 @@ const routes = [
             {
                 path: "/network/map",
                 component: NetworkMapPage,
+            },
+            {
+                path: "/network/map/edit",
+                component: NetworkTopologyEditPage,
             },
             {
                 path: "/network/:id",

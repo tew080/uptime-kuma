@@ -7,9 +7,14 @@
                     {{ L("Click a device to see its links · Double-click for details · Drag to pan, scroll to zoom", "คลิกอุปกรณ์เพื่อดูเส้นเชื่อม · ดับเบิลคลิกเพื่อดูรายละเอียด · ลากเพื่อเลื่อน ใช้ล้อเมาส์เพื่อซูม") }}
                 </div>
             </div>
-            <router-link :to="{ path: '/network', query: $route.query }" class="btn btn-sm btn-outline-secondary">
-                ← {{ L("Back to Network Dashboard", "กลับไปแดชบอร์ดเครือข่าย") }}
-            </router-link>
+            <div class="d-flex flex-wrap gap-2">
+                <router-link :to="{ path: '/network/map/edit', query: $route.query }" class="btn btn-sm btn-primary">
+                    {{ L("Edit topology", "แก้ไขผัง") }}
+                </router-link>
+                <router-link :to="{ path: '/network', query: $route.query }" class="btn btn-sm btn-outline-secondary">
+                    ← {{ L("Back to Network Dashboard", "กลับไปแดชบอร์ดเครือข่าย") }}
+                </router-link>
+            </div>
         </div>
         <NetworkTopologyMap class="map-page-body" :rows="rows" :full-page="true" />
     </div>

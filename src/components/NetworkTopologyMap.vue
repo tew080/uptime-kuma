@@ -10,7 +10,13 @@
         </div>
 
         <!-- Data sources (hidden by default on full-page map to free screen space) -->
-        <details v-show="!fullPage || manageOpen || showDataPanel" class="shadow-box big-padding mb-3 topo-data" :open="manageOpen" @toggle="manageOpen = $event.target.open">
+        <details
+            v-show="dataPanelVisible"
+            class="shadow-box big-padding mb-3 topo-data"
+            :class="{ 'pick-open': parentOpen || childOpen }"
+            :open="dataPanelOpen"
+            @toggle="onDataPanelToggle"
+        >
             <summary class="fw-semibold">
                 {{ L("Map data", "ข้อมูลแผนที่") }}
                 <span class="text-secondary fw-normal small ms-2">{{ sourceSummary }}</span>
@@ -270,7 +276,7 @@
                     class="btn btn-sm"
                     :class="showUnlinked ? 'btn-outline-secondary' : 'btn-primary'"
                     :aria-pressed="!showUnlinked"
-                    :title="L('Hide devices with no links to free map space', 'ซ่อนอุปกรณ์ที่ยังไม่มีเส้นเชื่อม เพื่อลดความรก')"
+                    :title="L('Hide healthy devices with no links (down/pending always stay visible)', 'ซ่อนอุปกรณ์ปกติที่ยังไม่มีเส้นเชื่อม (อุปกรณ์ล่ม/รอตรวจยังแสดงเสมอ)')"
                     @click="showUnlinked = !showUnlinked; userMoved = false"
                 >
                     {{ showUnlinked ? L("Hide unlinked", "ซ่อนที่ยังไม่จัด") : L("Show unlinked", "แสดงที่ยังไม่จัด") }}
@@ -281,12 +287,12 @@
                 <button v-if="fullPage" type="button" class="btn btn-sm btn-outline-secondary" @click="toggleBrowserFullscreen">
                     {{ isFs ? L("Exit full screen", "ออกจากเต็มจอ") : L("Full screen", "เต็มจอ") }}
                 </button>
-                <button v-if="fullPage" type="button" class="btn btn-sm" :class="showDataPanel ? 'btn-primary' : 'btn-outline-secondary'" @click="showDataPanel = !showDataPanel">
+                <button v-if="fullPage" type="button" class="btn btn-sm" :class="dataPanelOpen ? 'btn-primary' : 'btn-outline-secondary'" @click="toggleDataPanel">
                     {{ L("Map data", "ข้อมูลแผนที่") }}
                 </button>
                 <!-- === TOPOLOGY_DEMO begin (removable) === -->
                 <button
-                    v-if="!fullPage || showDataPanel || demoOn"
+                    v-if="!fullPage || dataPanelOpen || demoOn"
                     type="button"
                     class="btn btn-sm"
                     :class="demoOn ? 'btn-warning' : 'btn-outline-secondary'"
@@ -301,7 +307,7 @@
             <div class="topo-meta small text-secondary">
                 <span>{{ graphNodes.length }} {{ L("devices", "อุปกรณ์") }} · {{ drawEdges.length }} {{ L("links", "เส้นเชื่อม") }}</span>
                 <span v-if="unlinkedCount">· {{ unlinkedCount }} {{ L("unlinked", "ยังไม่จัด") }}</span>
-                <span v-if="!showUnlinked && unlinkedCount">· {{ L("unlinked hidden", "ซ่อนที่ยังไม่จัด") }}</span>
+                <span v-if="hiddenUnlinkedCount">· {{ hiddenUnlinkedCount }} {{ L("unlinked hidden", "ซ่อนที่ยังไม่จัด") }}</span>
                 <span v-if="hiddenEdges">· {{ hiddenEdges }} {{ L("outside this view", "อยู่นอกมุมมองนี้") }}</span>
                 <span v-if="searchMiss" class="text-danger">· {{ L("Not found", "ไม่พบ") }}</span>
                 <span v-if="cleanLinks.invalid" class="text-danger">· {{ cleanLinks.invalid }} {{ L("invalid links ignored", "เส้นข้อมูลเสีย ไม่นำมาแสดง") }}</span>
@@ -1233,7 +1239,8 @@ export default {
             busy: false,
             cfgMsg: null,
             discMsg: "",
-            manageOpen: false,
+            /* manageOpen removed: use dataPanelOpen */
+            dataPanelOpen: false,
             rootIp: "",
             selectedIp: "",
             size: { w: 900, h: 560 },
@@ -1254,7 +1261,7 @@ export default {
             uplinksExpanded: false,
             showUnlinked: false,
             upMsg: null,
-            showDataPanel: false,
+            
             isFs: false,
             // === TOPOLOGY_DEMO begin (removable) ===
             demoOn: false,
@@ -1274,6 +1281,11 @@ export default {
 
     computed: {
         /** One node per IPv4 monitor host (several monitors of one device are merged; the worst status wins) */
+        /** Data panel is always available on the dashboard tab; on full-page map only when opened. */
+        dataPanelVisible() {
+            return !this.fullPage || this.dataPanelOpen;
+        },
+
         graphNodes() {
             // === TOPOLOGY_DEMO begin (removable) ===
             const sourceRows = this.demoOn && this.demoPack ? this.demoPack.rows : this.rows;
@@ -1314,7 +1326,11 @@ export default {
             return this.graphNodes.map((n) => n.ip);
         },
 
-        /** IPs sent to the layout engine (can hide devices that still have no links). */
+        /**
+         * IPs sent to the layout engine.
+         * Healthy devices with no links can be hidden to free space; down / pending / maintenance
+         * always stay visible so outages are not missing from the map (e.g. the red side list).
+         */
         mapIps() {
             if (this.showUnlinked) {
                 return this.viewIps;
@@ -1322,7 +1338,14 @@ export default {
             const keep = this.linkedIps;
             const root = this.rootIp;
             const sel = this.selectedIp;
-            return this.viewIps.filter((ip) => keep.has(ip) || ip === root || ip === sel);
+            return this.viewIps.filter((ip) => {
+                if (keep.has(ip) || ip === root || ip === sel) {
+                    return true;
+                }
+                // always show attention statuses even when "hide unlinked" is on
+                const st = this.nodeByIp.get(ip)?.status;
+                return st === "down" || st === "pending" || st === "maintenance";
+            });
         },
 
         /** All links after validation */
@@ -1637,6 +1660,25 @@ export default {
             return n;
         },
 
+        /** Unlinked devices that are currently hidden (healthy only — down/pending stay on the map). */
+        hiddenUnlinkedCount() {
+            if (this.showUnlinked) {
+                return 0;
+            }
+            const keep = this.linkedIps;
+            let n = 0;
+            for (const n0 of this.graphNodes) {
+                if (keep.has(n0.ip)) {
+                    continue;
+                }
+                if (n0.status === "down" || n0.status === "pending" || n0.status === "maintenance") {
+                    continue;
+                }
+                n++;
+            }
+            return n;
+        },
+
         linkedIps() {
             const s = new Set();
             for (const e of this.graphEdges) {
@@ -1941,6 +1983,24 @@ export default {
             this.parentOpen = false;
             this.childOpen = false;
         },
+        toggleDataPanel() {
+            this.dataPanelOpen = !this.dataPanelOpen;
+            // closing also dismisses pick lists
+            if (!this.dataPanelOpen) {
+                this.parentOpen = false;
+                this.childOpen = false;
+            }
+        },
+
+        onDataPanelToggle(e) {
+            // Keep Vue state in sync with the native <details> open flag
+            this.dataPanelOpen = !!(e && e.target && e.target.open);
+            if (!this.dataPanelOpen) {
+                this.parentOpen = false;
+                this.childOpen = false;
+            }
+        },
+
         shortIp(ip) {
             return shortIp(ip);
         },
@@ -2328,8 +2388,22 @@ export default {
     margin-bottom: 8px !important;
     padding: 10px 12px !important;
 }
+/* While IP pick lists are open, do not clip the dropdown */
+.topo-immersive .topo-data.pick-open,
+.topo-data.pick-open {
+    overflow: visible;
+    max-height: none;
+    position: relative;
+    z-index: 30;
+}
 .topo-stage {
     padding: 12px;
+    position: relative;
+    z-index: 1;
+}
+.topo-data {
+    position: relative;
+    z-index: 2;
 }
 .topo-stage.topo-full {
     display: flex;
@@ -3141,19 +3215,27 @@ export default {
 
 .topo-pick-list {
     position: absolute;
-    z-index: 20;
+    z-index: 1050;
+    top: 100%;
     left: 0;
-    right: 0;
-    max-height: 220px;
-    overflow: auto;
+    right: auto;
+    min-width: 100%;
+    width: max(100%, 280px);
+    max-height: min(280px, 50vh);
+    overflow-x: hidden;
+    overflow-y: auto;
     margin-top: 2px;
     border: 1px solid rgba(128, 128, 128, 0.35);
     border-radius: 8px;
     background: var(--bs-body-bg, #fff);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
 }
 .col-12.col-md-3 {
     position: relative;
+    z-index: 1;
+}
+.col-12.col-md-3:focus-within {
+    z-index: 40;
 }
 .topo-pick-item {
     display: flex;
