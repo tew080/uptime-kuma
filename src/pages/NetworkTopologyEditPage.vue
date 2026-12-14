@@ -1,18 +1,21 @@
 <template>
-    <div class="topo-edit-page">
+    <div ref="root" class="topo-edit-page">
         <div class="edit-head">
             <div>
                 <h1 class="mb-0">{{ L("Topology editor", "แก้ไขผังเครือข่าย") }}</h1>
                 <div class="text-secondary small">
                     {{
                         L(
-                            "Drag nodes to place · Click parent then child to link · Or drag from parent to child · Shift+drag the background to box-select",
-                            "ลากโหนดจัดตำแหน่ง · คลิกแม่แล้วคลิกลูกเพื่อเชื่อม · หรือลากจากแม่ไปลูก · Shift+ลากพื้นหลังเพื่อครอบเลือกหลายตัว"
+                            "Left-drag moves a node · Right-drag from parent to child links them · Or click parent then child · Shift+drag the background to box-select",
+                            "คลิกซ้ายลากโหนด · คลิกขวาลากจากแม่ไปลูกเพื่อเชื่อม · หรือคลิกแม่แล้วคลิกลูก · Shift+ลากพื้นหลังเพื่อครอบเลือกหลายตัว"
                         )
                     }}
                 </div>
             </div>
             <div class="d-flex flex-wrap gap-2 align-items-center">
+                <button type="button" class="btn btn-sm btn-outline-secondary" :aria-pressed="isFs" @click="toggleFullscreen">
+                    {{ isFs ? L("Exit full screen", "ออกจากเต็มจอ") : L("Full screen", "เต็มจอ") }}
+                </button>
                 <router-link :to="{ path: '/network/map', query: $route.query }" class="btn btn-sm btn-outline-secondary">
                     ← {{ L("Back to map", "กลับแผนที่") }}
                 </router-link>
@@ -33,17 +36,7 @@
 
         <div class="edit-toolbar shadow-box">
             <div class="d-flex flex-wrap gap-2 align-items-center">
-                <span class="badge rounded-pill" :class="mode === 'link' ? 'bg-primary' : 'bg-secondary'">
-                    {{ mode === "link" ? L("Link mode", "โหมดเชื่อม") : L("Move mode", "โหมดย้าย") }}
-                </span>
-                <div class="btn-group btn-group-sm" role="group">
-                    <button type="button" class="btn btn-outline-secondary" :class="{ active: mode === 'move' }" @click="mode = 'move'">
-                        {{ L("Move nodes", "ย้ายโหนด") }}
-                    </button>
-                    <button type="button" class="btn btn-outline-secondary" :class="{ active: mode === 'link' }" @click="mode = 'link'">
-                        {{ L("Draw uplink", "วาดเส้นแม่→ลูก") }}
-                    </button>
-                </div>
+                <span class="badge rounded-pill bg-primary">{{ L("Left drag: move · Right drag: link", "ซ้าย: ลากโหนด · ขวา: ลากเส้น") }}</span>
                 <button
                     type="button"
                     class="btn btn-sm"
@@ -57,7 +50,36 @@
                 <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!pendingParent" @click="cancelPending">
                     {{ L("Cancel parent pick", "ยกเลิกการเลือกแม่") }}
                 </button>
-                <button type="button" class="btn btn-sm btn-outline-secondary" @click="autoLayout">{{ L("Auto layout", "จัดเรียงอัตโนมัติ") }}</button>
+                <button
+                    type="button"
+                    class="btn btn-sm"
+                    :class="zoneMode ? 'btn-primary' : 'btn-outline-secondary'"
+                    :aria-pressed="zoneMode"
+                    :title="L('Show unlinked and linked devices in two separate areas (saved node positions are not changed)', 'แยกอุปกรณ์ที่ยังไม่โยงกับที่โยงแล้วเป็นคนละพื้นที่ (ไม่แก้ตำแหน่งโหนดที่บันทึกไว้)')"
+                    @click="toggleZones"
+                >
+                    {{ L("Split zones", "แยกโซน") }}
+                </button>
+                <button
+                    type="button"
+                    class="btn btn-sm"
+                    :class="mapStruct && zoneMode ? 'btn-warning' : 'btn-outline-secondary'"
+                    :aria-pressed="mapStruct && zoneMode"
+                    :title="L('Show the structure of the real map on the linked side; off = only the links drawn by hand', 'แสดงโครงจากแผนที่จริงในฝั่งโยงแล้ว ปิด = เหลือเฉพาะเส้นที่โยงเอง')"
+                    @click="toggleMapStruct"
+                >
+                    {{ L("Map structure", "โครงจากแผนที่") }}
+                </button>
+                <button
+                    type="button"
+                    class="btn btn-sm btn-outline-secondary"
+                    :disabled="zoneMode"
+                    :title="zoneMode ? L('Split zones arranges itself', 'โหมดแยกโซนจัดเรียงให้อัตโนมัติอยู่แล้ว') : ''"
+                    @click="autoLayout"
+                >
+                    {{ L("Auto layout", "จัดเรียงอัตโนมัติ") }}
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!history.length" @click="undo">↶ {{ L("Undo", "เลิกทำ") }}</button>
                 <button type="button" class="btn btn-sm btn-outline-secondary" @click="fitView">{{ L("Fit", "พอดีจอ") }}</button>
                 <button
                     type="button"
@@ -80,7 +102,22 @@
                 <span class="small text-secondary ms-auto">
                     {{ L("Links", "เส้นเชื่อม") }}: <b>{{ drafts.length }}</b>
                     · {{ L("devices", "อุปกรณ์") }}: <b>{{ nodes.length }}</b>
+                    · {{ L("linked", "โยงแล้ว") }}: <b class="count-linked">{{ linkedSet.size }}</b>
+                    · {{ L("waiting", "รอโยง") }}: <b class="count-linked">{{ waiting.length }}</b>
+                    · {{ L("not linked", "ยังไม่โยง") }}: <b class="count-unlinked">{{ nodes.length - linkedSet.size - waiting.length }}</b>
                 </span>
+            </div>
+            <div v-if="zoneMode" class="small mt-2 text-secondary">
+                {{
+                    L(
+                        "Right-drag from parent to child to link · Right-click, or left-drag to the other side, to move · Ctrl + click or Shift + drag selects several",
+                        "คลิกขวาค้างลากจากแม่ไปลูกเพื่อโยง · คลิกขวา หรือคลิกซ้ายลากข้ามฝั่ง เพื่อย้าย · Ctrl+คลิก หรือ Shift+ลากพื้นหลัง เพื่อเลือกหลายตัว"
+                    )
+                }}
+            </div>
+            <div v-if="mapStruct && zoneMode" class="small mt-2">
+                {{ L("Dashed grey = from the real map", "เส้นประเทา = จากแผนที่จริง") }} ({{ autoLinks.length }}) ·
+                {{ L("Drag a device onto another to move it under it or swap; its children follow. Only what you change is saved as your own link.", "ลากอุปกรณ์ไปวางบนอีกตัวเพื่อย้ายหรือสลับ ตัวลูกจะตามมา · บันทึกเฉพาะเส้นที่คุณโยงหรือย้ายเอง") }}
             </div>
             <div v-if="pendingParent" class="small mt-2 text-primary">
                 {{ L("Parent selected:", "เลือกแม่แล้ว:") }}
@@ -97,9 +134,29 @@
         </div>
 
         <div class="edit-body">
-            <div class="edit-canvas shadow-box" ref="canvas" @wheel.prevent="onWheel" @pointerdown="onCanvasDown">
+            <div class="edit-canvas shadow-box" ref="canvas" @wheel.prevent="onWheel" @pointerdown="onCanvasDown" @contextmenu="onCanvasContext">
                 <svg :width="size.w" :height="size.h" class="edit-svg" :class="{ live: animate }">
                     <g :transform="`translate(${view.x},${view.y}) scale(${view.k})`">
+                        <!-- zone backgrounds: not linked (left) / linked (right) -->
+                        <g v-if="zones" class="zones">
+                            <g v-for="z in zones.rects" :key="z.key" :class="['zone', 'zone-' + z.key, { target: dropZone === z.key }]">
+                                <rect :x="z.x" :y="z.y" :width="z.w" :height="z.h" rx="18" />
+                                <text class="zone-title" :x="z.x + 24" :y="z.y + 46">
+                                    {{ z.key === "linked" ? L("Linked", "โยงแล้ว") : L("Not linked yet", "ยังไม่โยง") }} ({{ z.count }})
+                                </text>
+                                <template v-if="z.waiting">
+                                    <text class="zone-sub" :x="z.x + 24" :y="z.y + 84">{{ L("Waiting to be linked", "รอโยงเส้น") }} ({{ z.waiting }})</text>
+                                    <line v-if="z.count" class="zone-split" :x1="z.x + 20" :x2="z.x + z.w - 20" :y1="z.splitY" :y2="z.splitY" />
+                                </template>
+                                <text v-if="!z.count && !z.waiting" class="zone-empty" :x="z.x + z.w / 2" :y="z.y + 130" text-anchor="middle">
+                                    {{ z.key === "linked" ? L("Right-click or drag devices here", "คลิกขวาหรือลากอุปกรณ์มาที่นี่") : L("Every device is linked", "โยงครบทุกตัวแล้ว") }}
+                                </text>
+                            </g>
+                        </g>
+                        <!-- links of the real map (read only) -->
+                        <g class="edges">
+                            <path v-for="d in autoLinks" :key="d.id" class="edge-auto" :d="edgePath(d.parentIp, d.childIp)" :marker-end="`url(#${markerId(AUTO_COLOR)})`" />
+                        </g>
                         <!-- draft edges -->
                         <g class="edges">
                             <g v-for="d in visibleDrafts" :key="'e-' + d.id" class="edge" :class="{ sel: selectedEdge === d.id }">
@@ -145,11 +202,12 @@
                                     grouped: groupSet.has(n.ip),
                                 },
                             ]"
-                            :transform="`translate(${posOf(n.ip).x},${posOf(n.ip).y})`"
+                            :transform="`translate(${posOf(n.ip).x},${posOf(n.ip).y}) scale(${nodeScale(n.ip)})`"
                             @pointerdown.stop="onNodeDown($event, n)"
-                            @click.stop="onNodeClick(n)"
+                            @click.stop="onNodeClick(n, $event)"
                         >
                             <title>{{ n.name }} · {{ n.ip }}</title>
+                            <circle class="hit" r="36" />
                             <circle v-if="animate && n.status === 'down'" class="alert-ring" r="14" />
                             <circle v-if="animate && n.status === 'down'" class="alert-ring late" r="14" />
                             <circle class="halo" r="18" />
@@ -167,6 +225,13 @@
                 </svg>
                 <div v-if="box" class="marquee" :style="{ left: box.x + 'px', top: box.y + 'px', width: box.w + 'px', height: box.h + 'px' }"></div>
                 <div v-if="!nodes.length" class="edit-empty">{{ L("No device with an IPv4 address.", "ไม่มีอุปกรณ์ที่มี IPv4") }}</div>
+
+                <div v-if="dropChoice" class="edge-pop drop-pop shadow-box" :style="{ left: dropChoice.x + 'px', top: dropChoice.y + 'px' }" @pointerdown.stop @wheel.stop>
+                    <div class="small mb-1"><b>{{ nameOf(dropChoice.a) }}</b> → {{ nameOf(dropChoice.b) }}</div>
+                    <button type="button" class="btn btn-sm btn-primary" @click="moveUnder">{{ L("Put under it", "ย้ายไปเป็นลูกของตัวนี้") }}</button>
+                    <button type="button" class="btn btn-sm btn-outline-primary" @click="swapPlaces">{{ L("Swap places", "สลับตำแหน่งกัน") }}</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" @click="dropChoice = null">{{ L("Cancel", "ยกเลิก") }}</button>
+                </div>
 
                 <div v-if="!sideOpen" class="side-float" @pointerdown.stop>
                     <button type="button" class="side-tab btn btn-sm btn-outline-secondary" @click="toggleSide">
@@ -217,6 +282,7 @@
                     <textarea v-model="editEdge.note" class="form-control form-control-sm mb-2" rows="2" maxlength="200" :placeholder="L('Note', 'หมายเหตุ')"></textarea>
                     <div class="d-flex align-items-center justify-content-between gap-2">
                         <span class="text-secondary pop-hint">{{ L("Press Save uplinks to keep changes", "กด “บันทึกเส้นเชื่อม” เพื่อเก็บการแก้ไข") }}</span>
+                        <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" @click="swapDraft(editEdge.id)">⇅ {{ L("Reverse", "สลับแม่/ลูก") }}</button>
                         <button type="button" class="btn btn-sm btn-outline-danger" @click="removeDraft(editEdge.id)">{{ L("Delete", "ลบเส้น") }}</button>
                     </div>
                 </div>
@@ -288,7 +354,7 @@
                     <button type="button" class="btn btn-primary" :disabled="busy || available === false" @click="saveAll">
                         {{ busy ? L("Saving…", "กำลังบันทึก…") : L("Save uplinks", "บันทึกเส้นเชื่อม") }}
                     </button>
-                    <button type="button" class="btn btn-outline-secondary" :disabled="busy || !drafts.length" @click="drafts = []">
+                    <button type="button" class="btn btn-outline-secondary" :disabled="busy || !drafts.length" @click="clearLinks">
                         {{ L("Clear all links", "ล้างรายการทั้งหมด") }}
                     </button>
                     <button type="button" class="btn btn-outline-danger" :disabled="busy || available === false" @click="loadFromServer">
@@ -324,7 +390,14 @@ const LAYOUT_SAVE_DELAY_MS = 400;
 const FLASH_MS = 1800;
 const SIDE_KEY = "topoEditSideOpen";
 const ANIMATE_KEY = "networkMapAnimate"; // same key as the map page, so the button is shared
+const ZONE_KEY = "topoEditZones";
+const MAP_STRUCT_KEY = "topoEditMapStructure";
+const PAN_EDGE = 45; // px from the canvas edge where dragging starts to scroll
+const PAN_SPEED = 20; // px per frame at (or past) the very edge
+const STAGED_KEY = "topoEditStaged";
+const HISTORY_MAX = 30;
 const LOCATE_MS = 5000;
+const REFRESH_MS = 2000; // heartbeats arrive all the time: the editor reads them at this pace, not on every beat
 const SLIDE_MS = 450;
 const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 
@@ -430,6 +503,471 @@ function worstStatus(statuses) {
     return statuses.slice().sort((a, b) => (STATUS_RANK[a] ?? 9) - (STATUS_RANK[b] ?? 9))[0] || "unknown";
 }
 
+/**
+ * @param {object} root the app root ($root)
+ * @returns {object[]} rows of all IPv4 monitors, worst status first
+ */
+function snapshotRows(root) {
+    const out = buildRows(root.monitorList || {}, root.heartbeatList || {}, Date.now());
+    out.sort((a, b) => (STATUS_RANK[a.statusKey] ?? 9) - (STATUS_RANK[b.statusKey] ?? 9) || a.name.localeCompare(b.name));
+    return out;
+}
+
+/** What the editor actually draws: when this is unchanged, nothing has to be re-rendered. */
+function rowsSignature(list) {
+    return list.map((r) => `${r.id}|${r.name}|${r.host}|${r.statusKey}|${r.downFor}`).join("\n");
+}
+
+// <pure>
+const AUTO_COLOR = "#64748b";
+const edgeKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+
+// ── the same tree rules as NetworkTopologyMap.vue, so both pages agree on who is on top ──
+/**
+ * Spanning tree of one component that keeps every drawn parent above its child.
+ * Links without a direction (LLDP/CDP) only attach devices that have no drawn parent.
+ */
+function directedTree(members, adj, manualParents, cfgParent, cmp) {
+    const level = new Map();
+    const levelOf = (ip) => {
+        if (!level.has(ip)) {
+            level.set(ip, 0);
+            level.set(ip, Math.max(0, ...(manualParents.get(ip) || []).map((p) => levelOf(p) + 1)));
+        }
+        return level.get(ip);
+    };
+    // several drawn parents: the device hangs under the deepest one
+    const main = new Map([ ...manualParents ].map(([ c, ups ]) => [ c, ups.reduce((a, b) => (levelOf(b) > levelOf(a) ? b : a)) ]));
+    const topOf = (ip, stop) => {
+        const seen = new Set();
+        while (main.has(ip) && !stop.has(main.get(ip)) && !seen.has(ip)) {
+            seen.add(ip);
+            ip = main.get(ip);
+        }
+        return ip;
+    };
+    const size = new Map();
+    for (const ip of members) {
+        if (main.has(ip)) {
+            const top = topOf(ip, new Map());
+            size.set(top, (size.get(top) || 0) + 1);
+        }
+    }
+    const root = members.slice().sort((a, b) => (main.has(a) ? 1 : 0) - (main.has(b) ? 1 : 0)
+        || (size.get(b) || 0) - (size.get(a) || 0)
+        || (cfgParent.has(a) ? 1 : 0) - (cfgParent.has(b) ? 1 : 0)
+        || adj.get(b).size - adj.get(a).size || cmp(a, b))[0];
+
+    const depth = new Map([ [ root, 0 ] ]);
+    const order = [ root ];
+    const parentOf = new Map();
+    let row = [ root ];
+    while (order.length < members.length) {
+        const next = new Map();
+        for (const u of row) {
+            for (const v of adj.get(u)) {
+                if (!depth.has(v) && (!main.has(v) || main.get(v) === u)) {
+                    next.set(v, [ ...(next.get(v) || []), u ]);
+                }
+            }
+        }
+        if (!next.size) {
+            // only reachable through one of its own children: bring in the top of that drawn tree
+            for (const u of order) {
+                const v = [ ...adj.get(u) ].sort(cmp).find((x) => !depth.has(x));
+                if (v) {
+                    next.set(topOf(v, depth), [ u ]);
+                    break;
+                }
+            }
+        }
+        if (!next.size) {
+            break;
+        }
+        row = [ ...next.keys() ].sort(cmp);
+        for (const v of row) {
+            const pref = next.get(v).filter((u) => cfgParent.get(v)?.has(u));
+            const up = (pref.length ? pref : next.get(v)).sort((a, b) => adj.get(b).size - adj.get(a).size || cmp(a, b))[0];
+            depth.set(v, depth.get(up) + 1);
+            parentOf.set(v, up);
+            order.push(v);
+        }
+    }
+    order.sort((a, b) => depth.get(a) - depth.get(b));
+    const children = new Map(order.map((x) => [ x, [] ]));
+    for (const [ v, up ] of parentOf) {
+        children.get(up).push(v);
+    }
+    for (const list of children.values()) {
+        list.sort(cmp);
+    }
+    return { root, order, depth, children, parentOf };
+}
+
+/**
+ * Split the graph into connected components and build a spanning tree (by uplink) for each.
+ * @param {string[]} ips
+ * @param {{a:string,b:string,parent?:string|null}[]} edges
+ * @param {string} rootIp preferred root
+ * @param {(ip:string)=>string} nameOf
+ */
+function buildForest(ips, edges, rootIp, nameOf) {
+    const all = [ ...new Set(ips) ];
+    const adj = new Map(all.map((ip) => [ ip, new Set() ]));
+    const cfgParent = new Map();
+    const manualParents = new Map(); // child -> parents drawn by the user: these decide who is on top
+    for (const e of edges) {
+        if (!adj.has(e.a) || !adj.has(e.b) || e.a === e.b) {
+            continue;
+        }
+        if (e.manual && e.parent) {
+            const child = e.parent === e.a ? e.b : e.a;
+            manualParents.set(child, [ ...(manualParents.get(child) || []), e.parent ]);
+        }
+        adj.get(e.a).add(e.b);
+        adj.get(e.b).add(e.a);
+        if (e.parent) {
+            const child = e.parent === e.a ? e.b : e.a;
+            if (!cfgParent.has(child)) {
+                cfgParent.set(child, new Set());
+            }
+            cfgParent.get(child).add(e.parent);
+        }
+    }
+    const cmp = (a, b) => nameOf(a).localeCompare(nameOf(b), undefined, { numeric: true }) || (a < b ? -1 : a > b ? 1 : 0);
+    const connected = all.filter((ip) => adj.get(ip).size > 0).sort(cmp);
+    const orphans = all.filter((ip) => adj.get(ip).size === 0).sort(cmp);
+
+    const seen = new Set();
+    const comps = [];
+    for (const start of connected) {
+        if (seen.has(start)) {
+            continue;
+        }
+        const members = [ start ];
+        seen.add(start);
+        for (let i = 0; i < members.length; i++) {
+            for (const v of adj.get(members[i])) {
+                if (!seen.has(v)) {
+                    seen.add(v);
+                    members.push(v);
+                }
+            }
+        }
+        // a root picked by the user wins over the drawn direction
+        if (!(rootIp && members.includes(rootIp)) && members.some((ip) => manualParents.has(ip))) {
+            comps.push(directedTree(members, adj, manualParents, cfgParent, cmp));
+            continue;
+        }
+        const root = rootIp && members.includes(rootIp)
+            ? rootIp
+            : members.slice().sort((a, b) => (cfgParent.has(a) ? 1 : 0) - (cfgParent.has(b) ? 1 : 0) || adj.get(b).size - adj.get(a).size || cmp(a, b))[0];
+
+        const depth = new Map([ [ root, 0 ] ]);
+        const order = [ root ];
+        for (let i = 0; i < order.length; i++) {
+            for (const v of [ ...adj.get(order[i]) ].sort(cmp)) {
+                if (!depth.has(v)) {
+                    depth.set(v, depth.get(order[i]) + 1);
+                    order.push(v);
+                }
+            }
+        }
+        const children = new Map(order.map((x) => [ x, [] ]));
+        const parentOf = new Map();
+        for (const v of order.slice(1)) {
+            const up = [ ...adj.get(v) ].filter((u) => depth.get(u) === depth.get(v) - 1);
+            const pref = up.filter((u) => cfgParent.get(v)?.has(u));
+            const pool = (pref.length ? pref : up).sort((a, b) => adj.get(b).size - adj.get(a).size || cmp(a, b));
+            children.get(pool[0]).push(v);
+            parentOf.set(v, pool[0]);
+        }
+        for (const list of children.values()) {
+            list.sort(cmp);
+        }
+        comps.push({ root, order, depth, children, parentOf });
+    }
+    comps.sort((x, y) => Number(y.depth.has(rootIp)) - Number(x.depth.has(rootIp)) || y.order.length - x.order.length || cmp(x.root, y.root));
+    return { comps, orphans, adj };
+}
+
+/**
+ * Links of the real map that are not drawn by hand, pointing the way the map page shows them.
+ * @param {string[]} ips every device
+ * @param {object[]} raw links from the server
+ * @param {{parentIp:string, childIp:string}[]} drawn manual uplinks
+ * @returns {{id:string, parentIp:string, childIp:string}[]} read-only links, never forming a loop with the drawn ones
+ */
+function mapLinks(ips, raw, drawn) {
+    const known = new Set(ips);
+    const manual = new Map(drawn.map((u) => [ edgeKey(u.parentIp, u.childIp), u.parentIp ]));
+    const edges = [];
+    const auto = new Set();
+    for (const e of raw) {
+        const a = String(e?.a ?? "").trim();
+        const b = String(e?.b ?? "").trim();
+        const key = edgeKey(a, b);
+        if (!known.has(a) || !known.has(b) || a === b || manual.has(key)) {
+            continue;
+        }
+        // a link that only exists as a manual one is gone once it is deleted here
+        if ((e.sources || []).some((x) => x === "lldp" || x === "cdp" || x === "cfg")) {
+            edges.push({ a, b, parent: e.parent === a || e.parent === b ? e.parent : null });
+            auto.add(key);
+        }
+    }
+    for (const u of drawn) {
+        if (known.has(u.parentIp) && known.has(u.childIp)) {
+            edges.push({ a: u.parentIp, b: u.childIp, parent: u.parentIp, manual: true });
+        }
+    }
+    const down = new Map();
+    const link = (p, c) => down.set(p, [ ...(down.get(p) || []), c ]);
+    const reaches = (from, to, seen = new Set()) => from === to
+        || (!seen.has(from) && !!seen.add(from) && (down.get(from) || []).some((x) => reaches(x, to, seen)));
+    for (const u of drawn) {
+        link(u.parentIp, u.childIp);
+    }
+    const hasDrawnParent = new Set(drawn.map((u) => u.childIp));
+    const out = [];
+    for (const comp of buildForest(ips, edges, "", (ip) => ip).comps) {
+        for (const [ child, parent ] of comp.parentOf) {
+            if (auto.has(edgeKey(parent, child)) && !hasDrawnParent.has(child) && !reaches(child, parent)) {
+                link(parent, child);
+                out.push({ id: `auto-${parent}-${child}`, parentIp: parent, childIp: child });
+            }
+        }
+    }
+    return out;
+}
+
+const CELL_W = 140;
+const CELL_H = 100;
+const LINK_W = 170; // the linked side is the working area: wider spacing and bigger devices
+const ROW_H = 150; // linked trees need room for the connector lines
+const LINK_SCALE = 1.35;
+const LINKED_MIN_W = 1500; // stays large even with only a few links
+const LINKED_MIN_H = 900;
+const FREE_COLS = 7; // the unlinked side is a narrow list on the right
+const ZONE_PAD = 70; // node centre to the side edge of its zone
+const ZONE_HEAD = 80; // room for the zone title
+const ZONE_GAP = 120;
+const LEAF_COLS = 8; // a parent with many leaf children wraps them instead of one very long row
+const WAIT_COLS = 8;
+
+/**
+ * Tree layout of one linked group, in grid cells starting at (0,0).
+ * @param {string} ip node to place
+ * @param {Map<string, string[]>} kids ip -> children shown under it
+ * @returns {{w:number, h:number, at:Object<string, {x:number, y:number}>}} size and positions in cells
+ */
+function treeCells(ip, kids) {
+    const children = kids.get(ip) || [];
+    const leaves = children.filter((c) => !kids.has(c));
+    const blocks = children.filter((c) => kids.has(c)).map((c) => treeCells(c, kids));
+    if (leaves.length) {
+        const cols = Math.min(LEAF_COLS, leaves.length);
+        const at = {};
+        leaves.forEach((c, i) => {
+            at[c] = { x: i % cols, y: Math.floor(i / cols) };
+        });
+        blocks.push({ w: cols, h: Math.ceil(leaves.length / cols), at });
+    }
+    const at = {};
+    let w = 0;
+    let h = 0;
+    for (const b of blocks) {
+        for (const [ c, p ] of Object.entries(b.at)) {
+            at[c] = { x: w + p.x, y: p.y + 1 };
+        }
+        w += b.w;
+        h = Math.max(h, b.h);
+    }
+    w = Math.max(1, w);
+    at[ip] = { x: (w - 1) / 2, y: 0 };
+    return { w, h: h + 1, at };
+}
+
+/**
+ * Display-only positions that keep unlinked and linked devices in two separate areas.
+ * Linked is the large area on the left (devices waiting for a link on top, then the trees, one row per level).
+ * Unlinked is a narrow list on the right.
+ * @param {string[]} ips every device, in a stable order
+ * @param {{parentIp:string, childIp:string}[]} links manual uplinks (no cycles)
+ * @param {string[]} staged devices moved to the linked side that have no link yet
+ * @returns {{pos:Object<string, {x:number, y:number}>, rects:object[]}} node positions and zone boxes
+ */
+function zoneLayout(ips, links, staged) {
+    const known = new Set(ips);
+    const parents = new Map();
+    const children = new Map();
+    const linked = new Set();
+    const add = (map, k, v) => map.set(k, [ ...(map.get(k) || []), v ]);
+    for (const l of links) {
+        if (!known.has(l.parentIp) || !known.has(l.childIp)) {
+            continue;
+        }
+        linked.add(l.parentIp);
+        linked.add(l.childIp);
+        add(parents, l.childIp, l.parentIp);
+        add(children, l.parentIp, l.childIp);
+    }
+
+    // level = longest path from a top device
+    const depths = new Map();
+    const depth = (ip) => {
+        if (!depths.has(ip)) {
+            depths.set(ip, 0);
+            depths.set(ip, Math.max(0, ...(parents.get(ip) || []).map((p) => depth(p) + 1)));
+        }
+        return depths.get(ip);
+    };
+    const members = ips.filter((ip) => linked.has(ip));
+    members.forEach(depth);
+    // a top device that only feeds something far down sits just above it, not at the very top
+    for (const ip of members) {
+        if (!parents.has(ip)) {
+            depths.set(ip, Math.min(...children.get(ip).map((c) => depths.get(c))) - 1);
+        }
+    }
+
+    // a child with several parents is placed under the deepest one
+    const kids = new Map();
+    const roots = [];
+    for (const ip of members) {
+        const ups = parents.get(ip);
+        if (!ups) {
+            roots.push(ip);
+            continue;
+        }
+        add(kids, ups.reduce((a, b) => (depth(b) > depth(a) ? b : a)), ip);
+    }
+
+    // trees that are connected to each other must stay side by side
+    const groupOf = new Map();
+    for (const start of members) {
+        const stack = [ start ];
+        while (stack.length) {
+            const cur = stack.pop();
+            if (!groupOf.has(cur)) {
+                groupOf.set(cur, start);
+                stack.push(...(parents.get(cur) || []), ...(children.get(cur) || []));
+            }
+        }
+    }
+    const groups = new Map();
+    for (const r of roots) {
+        add(groups, groupOf.get(r), r);
+    }
+
+    const pos = {};
+
+    const waiting = staged.filter((ip) => known.has(ip) && !linked.has(ip));
+    const isWaiting = new Set(waiting);
+    const free = ips.filter((ip) => !linked.has(ip) && !isWaiting.has(ip));
+
+    const x0 = ZONE_PAD + 20;
+    waiting.forEach((ip, i) => {
+        pos[ip] = { x: x0 + (i % WAIT_COLS) * LINK_W, y: ZONE_HEAD + 60 + Math.floor(i / WAIT_COLS) * ROW_H };
+    });
+    const waitH = waiting.length ? Math.ceil(waiting.length / WAIT_COLS) * ROW_H + 20 : 0;
+
+    const blocks = [ ...groups.values() ].map((tops) => {
+        const at = {};
+        let w = 0;
+        let h = 0;
+        for (const top of tops.sort((a, b) => depths.get(a) - depths.get(b))) {
+            const t = treeCells(top, kids);
+            for (const [ ip, p ] of Object.entries(t.at)) {
+                at[ip] = { x: w + p.x, y: p.y + depths.get(top) };
+            }
+            w += t.w;
+            h = Math.max(h, t.h + depths.get(top));
+        }
+        return { w, h, at };
+    });
+    // biggest first, side by side, wrapping to a new shelf when the row gets wide
+    blocks.sort((a, b) => b.h - a.h || b.w - a.w);
+    const maxW = Math.max(8, ...blocks.map((b) => b.w));
+    let cx = 0;
+    let cy = 0;
+    let shelf = 0;
+    let used = Math.max(4, Math.min(WAIT_COLS, waiting.length));
+    for (const b of blocks) {
+        if (cx && cx + b.w > maxW) {
+            cx = 0;
+            cy += shelf + 0.3;
+            shelf = 0;
+        }
+        for (const [ ip, p ] of Object.entries(b.at)) {
+            pos[ip] = { x: x0 + (cx + p.x) * LINK_W, y: ZONE_HEAD + 50 + waitH + (cy + p.y) * ROW_H };
+        }
+        used = Math.max(used, cx + b.w);
+        cx += b.w + 0.5;
+        shelf = Math.max(shelf, b.h);
+    }
+    const linkedW = Math.max(LINKED_MIN_W, ZONE_PAD * 2 + 40 + (used - 1) * LINK_W);
+    const linkedH = Math.max(LINKED_MIN_H, ZONE_HEAD + 130 + waitH + Math.max(0, cy + shelf - 1) * ROW_H);
+
+    const freeX = linkedW + ZONE_GAP;
+    free.forEach((ip, i) => {
+        pos[ip] = { x: freeX + ZONE_PAD + (i % FREE_COLS) * CELL_W, y: ZONE_HEAD + 40 + Math.floor(i / FREE_COLS) * CELL_H };
+    });
+    const freeW = ZONE_PAD * 2 + (FREE_COLS - 1) * CELL_W;
+    const freeH = ZONE_HEAD + 100 + Math.max(0, Math.ceil(free.length / FREE_COLS) - 1) * CELL_H;
+
+    return {
+        pos,
+        big: new Set([ ...linked, ...waiting ]),
+        rects: [
+            { key: "linked", x: 0, y: 0, w: linkedW, h: linkedH, count: linked.size, waiting: waiting.length, splitY: ZONE_HEAD + waitH },
+            { key: "unlinked", x: freeX, y: 0, w: freeW, h: Math.max(freeH, linkedH), count: free.length, waiting: 0 },
+        ],
+    };
+}
+
+/**
+ * Right-angled connector from below the parent's labels to the top of the child.
+ * @param {{x:number, y:number}} p parent
+ * @param {{x:number, y:number}} c child
+ * @returns {string} svg path
+ */
+function elbowPath(p, c) {
+    const start = `M ${p.x} ${p.y + 62}`;
+    if (c.y - p.y <= ROW_H * 1.5) {
+        return `${start} V ${c.y - 45} H ${c.x} V ${c.y - 18}`;
+    }
+    // several rows down: run between two columns so the line does not cross other devices
+    const lane = c.x - LINK_W / 2;
+    return `${start} V ${p.y + 80} H ${lane} V ${c.y - 36} H ${c.x} V ${c.y - 18}`;
+}
+// </pure>
+
+function readStaged() {
+    try {
+        const v = JSON.parse(localStorage.getItem(STAGED_KEY) || "[]");
+        return Array.isArray(v) ? v.filter(isIpv4) : [];
+    } catch {
+        return [];
+    }
+}
+
+function readMapStruct() {
+    try {
+        return localStorage.getItem(MAP_STRUCT_KEY) === "1";
+    } catch {
+        return false;
+    }
+}
+
+function readZones() {
+    try {
+        return localStorage.getItem(ZONE_KEY) !== "0";
+    } catch {
+        return true;
+    }
+}
+
 function uid() {
     return `u-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -440,11 +978,10 @@ export default {
     data() {
         return {
             available: null,
-            now: Date.now(),
+            rows: snapshotRows(this.$root),
             size: { w: 800, h: 520 },
             view: { x: 40, y: 40, k: 1 },
             pos: {}, // ip -> {x,y}
-            mode: "link", // link | move
             pendingParent: "",
             selectedIp: "",
             drafts: [],
@@ -470,13 +1007,26 @@ export default {
             box: null, // { x, y, w, h } rubber box in canvas px
             groupIps: [], // devices selected with the box: they move together
             animate: readAnimate(),
+            isFs: false,
+            zoneMode: readZones(), // unlinked / linked shown apart; this.pos stays untouched
+            staged: readStaged(), // moved to the linked side, no link yet (kept in this browser only)
+            history: [], // {drafts, staged} before each change, for Undo
+            mapStruct: readMapStruct(), // also show the links of the real map (LLDP/CDP, cfg)
+            serverEdges: [],
+            dropChoice: null, // { a, b, x, y }: device a was dropped on b
+            AUTO_COLOR,
+            dragPos: null, // ip -> {x,y} of devices being dragged in zone view
+            dropZone: "", // zone the dragged device would move to
             locateIp: "", // device just found with the filter box
             locateTimer: null,
             slideRaf: 0,
             serverCfgCount: null,
             serverDiscCount: null,
             // pointer state
-            justDragged: false, // a finished rubber-band drag must not also count as a click
+            justDragged: false, // a finished drag must not also count as a click
+            suppressMenu: false, // right-drag just ended
+            lastPointer: null, // used to keep dragging while the view scrolls
+            panRaf: 0,
             drag: null, // { kind: 'pan'|'node'|'link', ip?, ox, oy, sx, sy }
             linkDrag: null, // { from, x, y }
             ro: null,
@@ -485,12 +1035,6 @@ export default {
     },
 
     computed: {
-        rows() {
-            const out = buildRows(this.$root.monitorList || {}, this.$root.heartbeatList || {}, this.now);
-            out.sort((a, b) => (STATUS_RANK[a.statusKey] ?? 9) - (STATUS_RANK[b.statusKey] ?? 9) || a.name.localeCompare(b.name));
-            return out;
-        },
-
         nodes() {
             const m = new Map();
             for (const r of this.rows) {
@@ -524,6 +1068,51 @@ export default {
             return new Set(this.groupIps);
         },
 
+        /** Devices with a link drawn by hand */
+        manualSet() {
+            const set = new Set();
+            for (const d of this.drafts) {
+                if (this.nodeByIp.has(d.parentIp) && this.nodeByIp.has(d.childIp)) {
+                    set.add(d.parentIp);
+                    set.add(d.childIp);
+                }
+            }
+            return set;
+        },
+
+        /** Links taken from the real map: shown and followed, never saved by themselves */
+        autoLinks() {
+            if (!this.mapStruct || !this.zoneMode) {
+                return [];
+            }
+            return mapLinks(this.nodes.map((n) => n.ip), this.serverEdges, this.drafts);
+        },
+
+        shownLinks() {
+            return [ ...this.drafts, ...this.autoLinks ];
+        },
+
+        /** Devices that stand on the linked side because of a link */
+        linkedSet() {
+            return new Set([ ...this.manualSet, ...this.autoLinks.flatMap((d) => [ d.parentIp, d.childIp ]) ]);
+        },
+
+        zones() {
+            if (!this.zoneMode || !this.nodes.length) {
+                return null;
+            }
+            // name order, not status order: a device must not jump when it goes down
+            const ips = this.nodes
+                .slice()
+                .sort((a, b) => a.name.localeCompare(b.name) || a.ip.localeCompare(b.ip))
+                .map((n) => n.ip);
+            return zoneLayout(ips, this.shownLinks, this.staged);
+        },
+
+        waiting() {
+            return this.staged.filter((ip) => this.nodeByIp.has(ip) && !this.linkedSet.has(ip));
+        },
+
         filledRows() {
             return this.addRows.filter((r) => r.parentIp.trim() || r.childIp.trim()).length;
         },
@@ -533,7 +1122,7 @@ export default {
         },
 
         arrowColors() {
-            return [ ...new Set([ DEFAULT_COLOR, ...this.drafts.map((d) => d.color).filter(Boolean) ]) ];
+            return [ ...new Set([ DEFAULT_COLOR, AUTO_COLOR, ...this.drafts.map((d) => d.color).filter(Boolean) ]) ];
         },
 
         selected() {
@@ -558,12 +1147,25 @@ export default {
     },
 
     watch: {
+        "$root.monitorList"() {
+            this.refresh();
+        },
+        // once linked, a device is no longer "waiting": removing its link sends it back to the left
+        manualSet(set) {
+            if (this.staged.some((ip) => set.has(ip))) {
+                this.setStaged(this.staged.filter((ip) => !set.has(ip)));
+            }
+        },
         nodes: {
             immediate: true,
             handler() {
                 this.syncPositions();
             },
         },
+    },
+
+    created() {
+        this.rowsSig = rowsSignature(this.rows);
     },
 
     mounted() {
@@ -574,7 +1176,7 @@ export default {
         if (this.ro && this.$refs.canvas) {
             this.ro.observe(this.$refs.canvas);
         }
-        this.clock = setInterval(() => (this.now = Date.now()), 15000);
+        this.clock = setInterval(() => this.refresh(), REFRESH_MS);
         try {
             this.sideOpen = localStorage.getItem(SIDE_KEY) !== "0";
         } catch {
@@ -583,7 +1185,10 @@ export default {
         this.loadFromServer();
         window.addEventListener("pointermove", this.onPointerMove);
         window.addEventListener("pointerup", this.onPointerUp);
+        window.addEventListener("pointercancel", this.onPointerCancel);
         window.addEventListener("keydown", this.onKeyDown);
+        window.addEventListener("contextmenu", this.onWindowContext);
+        document.addEventListener("fullscreenchange", this.onFullscreenChange);
     },
 
     beforeUnmount() {
@@ -591,7 +1196,11 @@ export default {
         this.ro?.disconnect();
         window.removeEventListener("pointermove", this.onPointerMove);
         window.removeEventListener("pointerup", this.onPointerUp);
+        window.removeEventListener("pointercancel", this.onPointerCancel);
         window.removeEventListener("keydown", this.onKeyDown);
+        window.removeEventListener("contextmenu", this.onWindowContext);
+        cancelAnimationFrame(this.panRaf);
+        document.removeEventListener("fullscreenchange", this.onFullscreenChange);
         clearTimeout(this.flashTimer);
         clearTimeout(this.layoutTimer);
         clearTimeout(this.locateTimer);
@@ -604,6 +1213,19 @@ export default {
     methods: {
         L(en, th) {
             return String(this.$i18n?.locale || "en").toLowerCase().startsWith("th") ? th : en;
+        },
+
+        /** Re-read the monitors; the drawing is only rebuilt when something visible changed. */
+        refresh() {
+            if (document.hidden) {
+                return;
+            }
+            const out = snapshotRows(this.$root);
+            const sig = rowsSignature(out);
+            if (sig !== this.rowsSig) {
+                this.rowsSig = sig;
+                this.rows = out;
+            }
         },
 
         nameOf(ip) {
@@ -627,13 +1249,20 @@ export default {
             return n.ip.includes(q) || n.name.toLowerCase().includes(q);
         },
 
+        nodeScale(ip) {
+            return this.zones?.big.has(ip) ? LINK_SCALE : 1;
+        },
+
         posOf(ip) {
-            return this.pos[ip] || { x: 0, y: 0 };
+            return (this.zones ? this.dragPos?.[ip] || this.zones.pos[ip] : this.pos[ip]) || { x: 0, y: 0 };
         },
 
         edgePath(a, b) {
             const p = this.posOf(a);
             const q = this.posOf(b);
+            if (this.zones && !this.dragPos && this.linkedSet.has(a) && this.linkedSet.has(b)) {
+                return elbowPath(p, q);
+            }
             // shorten so arrow tip sits outside the child circle
             const dx = q.x - p.x;
             const dy = q.y - p.y;
@@ -649,7 +1278,11 @@ export default {
                 return;
             }
             const r = el.getBoundingClientRect();
-            this.size = { w: Math.max(320, Math.floor(r.width)), h: Math.max(360, Math.floor(r.height)) };
+            const w = Math.max(320, Math.floor(r.width));
+            const h = Math.max(360, Math.floor(r.height));
+            if (w !== this.size.w || h !== this.size.h) {
+                this.size = { w, h };
+            }
         },
 
         /**
@@ -737,6 +1370,13 @@ export default {
         },
 
         fitView() {
+            if (this.zones) {
+                const [ main, side ] = this.zones.rects;
+                const width = side.x + side.w;
+                const k = Math.min(1.4, Math.max(0.25, Math.min((this.size.w - 40) / width, (this.size.h - 40) / main.h)));
+                this.view = { k, x: Math.max(20, (this.size.w - width * k) / 2), y: 20 };
+                return;
+            }
             const ips = this.nodes.map((n) => n.ip);
             if (!ips.length) {
                 return;
@@ -790,11 +1430,17 @@ export default {
                     await this.flushLayout().catch(() => {}); // an older server copy must not overwrite a fresh drag
                 }
                 const res = await this.call("getTopology");
+                const first = this.available !== true;
                 this.available = true;
                 const t = res.topology || {};
                 this.serverCfgCount = t.cfg ? t.cfg.edgeCount : 0;
-                this.serverDiscCount = t.discovery ? (t.counts?.discovered || 0) + (t.counts?.confirmed || 0) : 0;
+                // only links that LLDP/CDP reported (counts.confirmed also holds manual-only links, which "clear LLDP/CDP" never removes)
+                this.serverDiscCount = t.discovery && Array.isArray(t.edges)
+                    ? t.edges.filter((e) => (e.sources || []).some((x) => x === "lldp" || x === "cdp")).length
+                    : 0;
+                this.serverEdges = Array.isArray(t.edges) ? t.edges : [];
                 const ups = Array.isArray(t.uplinks) ? t.uplinks : [];
+                this.history = [];
                 this.drafts = ups.map((u) => ({
                     id: String(u.id || `${u.parentIp}>${u.childIp}`),
                     parentIp: String(u.parentIp),
@@ -811,6 +1457,9 @@ export default {
                     this.needFit = true;
                 }
                 this.syncPositions();
+                if (first && this.zoneMode) {
+                    this.$nextTick(() => this.fitView()); // the zones depend on the uplinks just loaded
+                }
             } catch {
                 if (this.available === null) {
                     this.available = false;
@@ -853,6 +1502,7 @@ export default {
                 this.msg = { ok: false, text: err };
                 return false;
             }
+            this.remember();
             this.pushDraft(parentIp, childIp);
             this.msg = { ok: true, text: this.L(`Linked ${parentIp} → ${childIp}`, `เชื่อม ${parentIp} → ${childIp}`) };
             return true;
@@ -911,8 +1561,29 @@ export default {
             return false;
         },
 
+        /** Devices that lost their last link wait on the linked side instead of jumping back to the list. */
+        release(lost) {
+            const still = new Set(this.drafts.flatMap((d) => [ d.parentIp, d.childIp ]));
+            const freed = [ ...new Set(lost.flatMap((d) => [ d.parentIp, d.childIp ])) ]
+                .filter((ip) => !still.has(ip) && !this.staged.includes(ip) && this.nodeByIp.has(ip));
+            if (freed.length) {
+                this.setStaged([ ...this.staged, ...freed ]);
+            }
+        },
+
+        clearLinks() {
+            this.remember();
+            const lost = this.drafts;
+            this.drafts = [];
+            this.selectedEdge = "";
+            this.release(lost);
+        },
+
         removeDraft(id) {
+            this.remember();
+            const lost = this.drafts.filter((d) => d.id === id);
             this.drafts = this.drafts.filter((d) => d.id !== id);
+            this.release(lost);
             if (this.selectedEdge === id) {
                 this.selectedEdge = "";
             }
@@ -964,6 +1635,7 @@ export default {
 
         onKeyDown(e) {
             if (e.key === "Escape") {
+                this.dropChoice = null;
                 this.groupIps = [];
                 this.selectedEdge = "";
                 this.cancelPending();
@@ -984,6 +1656,7 @@ export default {
         /** Add every filled row. A row may hold several IPs (parents × children). Rows that added nothing stay so they can be fixed. */
         addFromForm() {
             let added = 0;
+            this.remember();
             const errors = [];
             const keep = [];
             for (const r of this.addRows) {
@@ -1014,6 +1687,9 @@ export default {
                     keep.push(r);
                 }
             }
+            if (!added) {
+                this.history.pop(); // nothing changed
+            }
             if (!added && !errors.length) {
                 this.msg = { ok: false, text: this.L("Enter at least one parent and child IP.", "กรอก IP แม่และ IP ลูกอย่างน้อย 1 คู่") };
                 return;
@@ -1026,12 +1702,260 @@ export default {
             this.msg = { ok: !errors.length, text: [ head, tail ].filter(Boolean).join(" ") };
         },
 
+        setStaged(list) {
+            this.staged = list;
+            try {
+                localStorage.setItem(STAGED_KEY, JSON.stringify(list));
+            } catch {
+                // storage blocked: the list lasts for this visit only
+            }
+        },
+
+        remember() {
+            this.history.push({ drafts: this.drafts.map((d) => ({ ...d })), staged: this.staged.slice() });
+            if (this.history.length > HISTORY_MAX) {
+                this.history.shift();
+            }
+        },
+
+        undo() {
+            const last = this.history.pop();
+            if (last) {
+                this.drafts = last.drafts;
+                this.setStaged(last.staged);
+                this.selectedEdge = "";
+                this.cancelPending();
+                this.msg = { ok: true, text: this.L("Undone.", "เลิกทำแล้ว") };
+            }
+        },
+
+        sideOf(ip) {
+            return this.linkedSet.has(ip) || this.staged.includes(ip) ? "linked" : "unlinked";
+        },
+
+        /** Zone under a point of the drawing: the middle of the gap is the border. */
+        zoneAt(x) {
+            const side = this.zones?.rects[1];
+            return !side ? "" : x < side.x - ZONE_GAP / 2 ? "linked" : "unlinked";
+        },
+
+        /**
+         * @param {string[]} ips devices to move
+         * @param {"linked"|"unlinked"} side target; "unlinked" removes their links (asked first)
+         * @returns {void}
+         */
+        moveToZone(ips, side) {
+            const moving = ips.filter((ip) => this.sideOf(ip) !== side);
+            if (!moving.length) {
+                return;
+            }
+            const set = new Set(moving);
+            if (side === "linked") {
+                this.remember();
+                this.setStaged([ ...this.staged.filter((ip) => !set.has(ip)), ...moving ]);
+                this.msg = { ok: true, text: this.L(`Moved ${moving.length} device(s), waiting for a link.`, `ย้าย ${moving.length} ตัวไปฝั่งโยงแล้ว (รอโยงเส้น)`) };
+            } else {
+                const lost = this.drafts.filter((d) => set.has(d.parentIp) || set.has(d.childIp));
+                if (lost.length && !window.confirm(this.L(`Remove ${lost.length} link(s)? The devices will wait on the linked side.`, `ลบเส้นเชื่อม ${lost.length} เส้น แล้วให้อุปกรณ์ไปอยู่ที่ “รอโยงเส้น” ยืนยันไหม?`))) {
+                    return;
+                }
+                this.remember();
+                // two steps: a device with links only loses them (and waits); a waiting one goes back to the list
+                const touched = new Set(lost.flatMap((d) => [ d.parentIp, d.childIp ]));
+                const back = new Set(moving.filter((ip) => !touched.has(ip)));
+                this.drafts = this.drafts.filter((d) => !lost.includes(d));
+                this.setStaged(this.staged.filter((ip) => !back.has(ip)));
+                this.release(lost);
+                this.selectedEdge = "";
+                const text = [];
+                if (moving.some((ip) => !this.manualSet.has(ip) && this.autoLinks.some((d) => d.parentIp === ip || d.childIp === ip))) {
+                    text.push(this.L("Links from the real map cannot be removed here (turn “Map structure” off).", "เส้นจากแผนที่จริงลบตรงนี้ไม่ได้ (ปิด “โครงจากแผนที่” เพื่อดูเฉพาะเส้นของเรา)"));
+                }
+                if (lost.length) {
+                    text.push(this.L(`Removed ${lost.length} link(s), devices are waiting (move again to send them back).`, `ลบ ${lost.length} เส้นแล้ว อุปกรณ์อยู่ที่ “รอโยงเส้น” (ย้ายอีกครั้งเพื่อส่งกลับฝั่งยังไม่โยง)`));
+                }
+                if ([ ...back ].some((ip) => !this.linkedSet.has(ip))) {
+                    text.push(this.L(`Moved ${back.size} device(s) back.`, `ย้าย ${back.size} ตัวกลับฝั่งยังไม่โยง`));
+                }
+                this.msg = { ok: true, text: text.join(" · ") };
+            }
+            this.groupIps = [];
+            this.cancelPending();
+        },
+
+        /** Right-click without dragging: send the device (or the selected group) to the other side. */
+        moveAcross(ip) {
+            const ips = this.groupSet.has(ip) ? this.groupIps.slice() : [ ip ];
+            this.moveToZone(ips, this.sideOf(ip) === "linked" ? "unlinked" : "linked");
+        },
+
+        /** No browser menu over the drawing (text fields of the link popover keep theirs). */
+        onCanvasContext(e) {
+            if (!e.target.closest?.(".edge-pop")) {
+                e.preventDefault();
+            }
+        },
+
+        /** Windows opens the menu after the button is released, possibly outside the drawing. */
+        onWindowContext(e) {
+            if (this.drag?.kind === "link" || this.suppressMenu) {
+                e.preventDefault();
+            }
+        },
+
+        swapDraft(id) {
+            const d = this.drafts.find((x) => x.id === id);
+            if (!d) {
+                return;
+            }
+            const before = this.drafts;
+            this.drafts = before.filter((x) => x.id !== id);
+            const err = this.linkError(d.childIp, d.parentIp);
+            this.drafts = before;
+            if (err) {
+                this.msg = { ok: false, text: err };
+                return;
+            }
+            this.remember();
+            this.drafts = before.map((x) => (x.id === id ? { ...x, parentIp: x.childIp, childIp: x.parentIp, parentPort: x.localPort, localPort: x.parentPort } : x));
+        },
+
+        toggleMapStruct() {
+            this.mapStruct = !(this.mapStruct && this.zoneMode);
+            if (this.mapStruct) {
+                this.setZones(true);
+            }
+            this.dropChoice = null;
+            try {
+                localStorage.setItem(MAP_STRUCT_KEY, this.mapStruct ? "1" : "0");
+            } catch {
+                // storage blocked: the choice lasts for this visit only
+            }
+            this.$nextTick(() => {
+                this.fitView();
+                if (this.mapStruct && !this.autoLinks.length) {
+                    this.msg = { ok: false, text: this.L("The real map has no automatic links to add.", "แผนที่จริงไม่มีเส้นอัตโนมัติ (LLDP/CDP หรือ cfg) ให้เพิ่ม") };
+                }
+            });
+        },
+
+        shownParent(ip) {
+            return this.shownLinks.find((d) => d.childIp === ip)?.parentIp || "";
+        },
+
+        /** The device and everything under it. */
+        branchOf(ip) {
+            const all = new Set([ ip ]);
+            for (const cur of all) {
+                for (const d of this.shownLinks) {
+                    if (d.parentIp === cur) {
+                        all.add(d.childIp);
+                    }
+                }
+            }
+            return all;
+        },
+
+        /**
+         * Give devices a new parent (a hand-drawn link).
+         * @param {string[][]} pairs [child, parent] ("" = no parent)
+         * @returns {void}
+         */
+        setParents(pairs) {
+            const before = this.drafts;
+            const children = new Set(pairs.map(([ c ]) => c));
+            const kept = before.filter((d) => !children.has(d.childIp));
+            const removed = before.filter((d) => children.has(d.childIp));
+            this.remember();
+            this.drafts = kept;
+            for (const [ c, p ] of pairs) {
+                if (!p) {
+                    continue;
+                }
+                const old = removed.find((d) => d.childIp === c && d.parentIp === p);
+                const err = old ? "" : this.linkError(p, c);
+                if (err) {
+                    this.drafts = before;
+                    this.history.pop();
+                    this.msg = { ok: false, text: err };
+                    return;
+                }
+                if (old) {
+                    this.drafts.push(old);
+                } else {
+                    this.pushDraft(p, c);
+                }
+            }
+            this.release(removed.filter((d) => !this.drafts.includes(d)));
+            this.msg = { ok: true, text: this.L("Moved. Press Save uplinks to keep it.", "ย้ายแล้ว กด “บันทึกเส้นเชื่อม” เพื่อเก็บ") };
+        },
+
+        moveUnder() {
+            const { a, b } = this.dropChoice;
+            this.dropChoice = null;
+            this.setParents([ [ a, b ] ]);
+        },
+
+        /** Exchange two devices; each keeps the devices under it. */
+        swapPlaces() {
+            let { a, b } = this.dropChoice;
+            this.dropChoice = null;
+            if (this.shownParent(a) === b) {
+                [ a, b ] = [ b, a ]; // a is now the upper one
+            }
+            const pa = this.shownParent(a);
+            const pb = this.shownParent(b);
+            if (pb === a) {
+                this.setParents([ [ b, pa ], [ a, b ] ]);
+            } else if (this.branchOf(a).has(b) || this.branchOf(b).has(a)) {
+                this.msg = { ok: false, text: this.L("Swap works between neighbours in one branch or between two branches.", "สลับได้เฉพาะแม่ลูกที่ติดกัน หรือคนละกิ่ง") };
+            } else if (pa === pb) {
+                this.msg = { ok: false, text: this.L("Nothing to swap: both hang under the same device.", "สองตัวนี้อยู่ใต้แม่เดียวกันอยู่แล้ว") };
+            } else {
+                this.setParents([ [ a, pb ], [ b, pa ] ]);
+            }
+        },
+
+        setZones(on) {
+            if (this.zoneMode === on) {
+                return;
+            }
+            this.zoneMode = on;
+            this.groupIps = [];
+            this.selectedEdge = "";
+            try {
+                localStorage.setItem(ZONE_KEY, on ? "1" : "0");
+            } catch {
+                // storage blocked: the choice lasts for this visit only
+            }
+        },
+
+        toggleZones() {
+            this.setZones(!this.zoneMode);
+            this.$nextTick(() => this.fitView());
+        },
+
         toggleBox() {
             this.boxMode = !this.boxMode;
             if (this.boxMode) {
-                this.mode = "move";
                 this.cancelPending();
             }
+        },
+
+        toggleFullscreen() {
+            const done = document.fullscreenElement
+                ? document.exitFullscreen?.()
+                : this.$refs.root?.requestFullscreen?.();
+            done?.catch(() => {});
+        },
+
+        /** Also runs when the user leaves full screen with Esc. */
+        onFullscreenChange() {
+            this.isFs = !!document.fullscreenElement;
+            setTimeout(() => {
+                this.measure();
+                this.fitView();
+            }, 100); // the new size is only known after the browser has laid the page out
         },
 
         toggleAnimate() {
@@ -1060,13 +1984,26 @@ export default {
             }
         },
 
+        /** Click on empty space: the search is over, so the devices that did not match are drawn at full strength again. */
+        clearFilter() {
+            if (!this.filterQ && !this.locateIp) {
+                return;
+            }
+            this.filterQ = "";
+            clearTimeout(this.locateTimer);
+            this.locateIp = "";
+            if (this.msg?.locate) {
+                this.msg = null;
+            }
+        },
+
         /**
          * Slide the view to a device and, with Animation on, mark where it is.
          * @param {{ip: string, name: string}} n device picked from the suggestion list
          * @returns {void}
          */
         locateNode(n) {
-            const p = this.pos[n.ip];
+            const p = this.pos[n.ip] && this.posOf(n.ip);
             if (!p) {
                 this.msg = { ok: false, text: this.L(`Not found: ${n.ip}`, `ไม่พบอุปกรณ์: ${n.ip}`) };
                 return;
@@ -1080,6 +2017,7 @@ export default {
             this.locateTimer = setTimeout(() => (this.locateIp = ""), LOCATE_MS);
             this.msg = {
                 ok: true,
+                locate: true,
                 text: this.animate
                     ? this.L(`Found ${n.ip} ${n.name}`, `พบ ${n.ip} ${n.name}`)
                     : this.L(`Found ${n.ip} ${n.name} (turn Animation on to see the marker)`, `พบ ${n.ip} ${n.name} (เปิดปุ่มอนิเมชั่นเพื่อให้มีแอนิเมชั่นบอกตำแหน่ง)`),
@@ -1114,14 +2052,11 @@ export default {
             this.slideRaf = requestAnimationFrame(step);
         },
 
-        onNodeClick(n) {
-            if (this.justDragged) {
-                return;
+        onNodeClick(n, e) {
+            if (this.justDragged || e.shiftKey || e.ctrlKey || e.metaKey) {
+                return; // a drag or a multi-select is not a parent / child pick
             }
             this.selectedIp = n.ip;
-            if (this.mode !== "link") {
-                return;
-            }
             if (!this.pendingParent) {
                 this.pendingParent = n.ip;
                 return;
@@ -1142,11 +2077,16 @@ export default {
             return { x, y };
         },
 
-        hitNode(clientX, clientY) {
+        hitNode(clientX, clientY, skip = []) {
             const w = this.screenToWorld(clientX, clientY);
             let best = null;
-            let bestD = 18;
+            // generous target: at least 30px on screen, even when zoomed out
+            let bestD = Math.min(70, Math.max(45, 30 / this.view.k));
+            const ignore = new Set(skip);
             for (const n of this.nodes) {
+                if (ignore.has(n.ip)) {
+                    continue;
+                }
                 const p = this.posOf(n.ip);
                 const d = Math.hypot(p.x - w.x, p.y - w.y);
                 if (d < bestD) {
@@ -1158,35 +2098,68 @@ export default {
         },
 
         onNodeDown(e, n) {
-            if (e.button !== 0) {
+            if (e.button !== 0 && e.button !== 2) {
                 return;
             }
             e.currentTarget?.setPointerCapture?.(e.pointerId);
             this.selectedIp = n.ip;
-            if (this.mode === "move") {
-                if (e.shiftKey || e.ctrlKey || e.metaKey) {
-                    // add / remove one device of the selected group
-                    this.groupIps = this.groupSet.has(n.ip) ? this.groupIps.filter((ip) => ip !== n.ip) : [ ...this.groupIps, n.ip ];
-                    return;
-                }
-                if (this.boxMode && !this.groupSet.has(n.ip)) {
-                    this.groupIps = [ n.ip ];
-                }
-                // a device of the group drags the whole group, any other device drags alone
-                const ips = this.groupSet.has(n.ip) ? this.groupIps.slice() : [ n.ip ];
-                const starts = {};
-                for (const ip of ips) {
-                    const p = this.posOf(ip);
-                    starts[ip] = { x: p.x, y: p.y };
-                }
-                const w = this.screenToWorld(e.clientX, e.clientY);
-                this.drag = { kind: "node", ips, starts, wx: w.x, wy: w.y, moved: false };
+            const w = this.screenToWorld(e.clientX, e.clientY);
+            const at = { button: e.button, cx: e.clientX, cy: e.clientY, moved: false };
+            if (e.button === 2) {
+                // right button: draw a line from this device (parent) to another (child)
+                this.drag = { ...at, kind: "link", ip: n.ip, hover: "" };
                 return;
             }
-            // link mode: start rubber-band from this node
-            const w = this.screenToWorld(e.clientX, e.clientY);
-            this.drag = { kind: "link", ip: n.ip, moved: false, hover: "" };
-            this.linkDrag = { from: n.ip, x: w.x, y: w.y };
+            if (e.shiftKey || e.ctrlKey || e.metaKey) {
+                // add / remove one device of the selected group
+                this.groupIps = this.groupSet.has(n.ip) ? this.groupIps.filter((ip) => ip !== n.ip) : [ ...this.groupIps, n.ip ];
+                return;
+            }
+            if (this.boxMode && !this.groupSet.has(n.ip)) {
+                this.groupIps = [ n.ip ];
+            }
+            // a device of the group drags the whole group, any other device drags alone
+            const ips = this.groupSet.has(n.ip) ? this.groupIps.slice() : [ n.ip ];
+            const starts = {};
+            for (const ip of ips) {
+                const p = this.posOf(ip);
+                starts[ip] = { x: p.x, y: p.y };
+            }
+            // zone view places nodes itself: dragging there only moves devices between the two sides
+            this.dropChoice = null;
+            // with the map structure on, the devices underneath travel with the dragged one
+            const all = this.zones && this.mapStruct ? [ ...new Set(ips.flatMap((ip) => [ ...this.branchOf(ip) ])) ] : ips;
+            for (const ip of all) {
+                const p = this.posOf(ip);
+                starts[ip] = { x: p.x, y: p.y };
+            }
+            this.drag = { ...at, kind: this.zones ? "zmove" : "node", ip: n.ip, ips, all, starts, wx: w.x, wy: w.y, over: "" };
+        },
+
+        /** Scroll the drawing while something is dragged close to (or past) an edge of the canvas. */
+        autoPan() {
+            this.panRaf = 0;
+            const d = this.drag;
+            const el = this.$refs.canvas;
+            if (!d || d.kind === "pan" || !el) {
+                return;
+            }
+            // book the next frame first: onPointerMove below must see that a loop is already running
+            this.panRaf = requestAnimationFrame(() => this.autoPan());
+            const r = el.getBoundingClientRect();
+            const { clientX: x, clientY: y } = this.lastPointer;
+            const push = (gap) => Math.min(1, Math.max(0, (PAN_EDGE - gap) / PAN_EDGE)) ** 2; // gentle at first, so a target near the edge stays put
+            const dx = (push(x - r.left) - push(r.right - x)) * PAN_SPEED;
+            const dy = (push(y - r.top) - push(r.bottom - y)) * PAN_SPEED;
+            // a press that starts near the edge must not scroll before it is really dragged
+            if ((dx || dy) && d.moved && Math.hypot(x - d.cx, y - d.cy) > 25) {
+                this.view = { ...this.view, x: this.view.x + dx, y: this.view.y + dy };
+                if (d.kind === "box") {
+                    d.x0 += dx;
+                    d.y0 += dy;
+                }
+                this.onPointerMove(this.lastPointer);
+            }
         },
 
         onCanvasDown(e) {
@@ -1199,16 +2172,26 @@ export default {
                 const r = this.$refs.canvas.getBoundingClientRect();
                 const x0 = e.clientX - r.left;
                 const y0 = e.clientY - r.top;
-                this.drag = { kind: "box", x0, y0, add: e.ctrlKey || e.metaKey };
+                this.drag = { kind: "box", x0, y0, add: e.ctrlKey || e.metaKey, button: 0, cx: e.clientX, cy: e.clientY, moved: true };
                 this.box = { x: x0, y: y0, w: 0, h: 0 };
                 return;
             }
-            this.drag = { kind: "pan", sx: e.clientX, sy: e.clientY, vx: this.view.x, vy: this.view.y, moved: false };
+            this.drag = { kind: "pan", button: 0, sx: e.clientX, sy: e.clientY, vx: this.view.x, vy: this.view.y, moved: false };
         },
 
         onPointerMove(e) {
             if (!this.drag) {
                 return;
+            }
+            this.lastPointer = { clientX: e.clientX, clientY: e.clientY };
+            if (this.drag.kind !== "pan") {
+                if (!this.drag.moved && Math.hypot(e.clientX - this.drag.cx, e.clientY - this.drag.cy) < 5) {
+                    return; // a click, not a drag
+                }
+                this.drag.moved = true;
+                if (!this.panRaf) {
+                    this.panRaf = requestAnimationFrame(() => this.autoPan());
+                }
             }
             if (this.drag.kind === "box") {
                 const r = this.$refs.canvas.getBoundingClientRect();
@@ -1228,6 +2211,22 @@ export default {
                 };
                 return;
             }
+            if (this.drag.kind === "zmove") {
+                const w = this.screenToWorld(e.clientX, e.clientY);
+                const dx = w.x - this.drag.wx;
+                const dy = w.y - this.drag.wy;
+                this.dragPos = Object.fromEntries(this.drag.all.map((ip) => [ ip, { x: this.drag.starts[ip].x + dx, y: this.drag.starts[ip].y + dy } ]));
+                const side = this.zoneAt(w.x);
+                let over = "";
+                if (this.mapStruct && this.drag.ips.length === 1) {
+                    const hit = this.hitNode(e.clientX, e.clientY, this.drag.all);
+                    over = hit ? hit.ip : "";
+                }
+                this.drag.over = over;
+                this.dropIp = over;
+                this.dropZone = !over && side !== this.sideOf(this.drag.ip) ? side : "";
+                return;
+            }
             if (this.drag.kind === "node") {
                 const w = this.screenToWorld(e.clientX, e.clientY);
                 const dx = w.x - this.drag.wx;
@@ -1237,13 +2236,11 @@ export default {
                     next[ip] = { x: this.drag.starts[ip].x + dx, y: this.drag.starts[ip].y + dy };
                 }
                 this.pos = next;
-                this.drag.moved = true;
                 return;
             }
-            if (this.drag.kind === "link" && this.linkDrag) {
+            if (this.drag.kind === "link") {
                 const w = this.screenToWorld(e.clientX, e.clientY);
-                this.linkDrag = { ...this.linkDrag, x: w.x, y: w.y };
-                this.drag.moved = true;
+                this.linkDrag = { from: this.drag.ip, x: w.x, y: w.y };
                 const hit = this.hitNode(e.clientX, e.clientY);
                 const ip = hit && hit.ip !== this.drag.ip ? hit.ip : "";
                 if (ip !== this.drag.hover) {
@@ -1253,18 +2250,51 @@ export default {
             }
         },
 
+        /** The browser took the gesture away (touch scroll, alert…): drop it instead of leaving a stuck drag or box. */
+        onPointerCancel() {
+            this.drag = null;
+            this.box = null;
+            this.linkDrag = null;
+            this.dropIp = "";
+            this.dragPos = null;
+            this.dropZone = "";
+        },
+
         onPointerUp(e) {
-            if (!this.drag) {
+            if (!this.drag || e.button !== this.drag.button) {
                 return;
             }
-            if (this.drag.kind === "link" && this.drag.moved) {
+            if (this.drag.moved && (this.drag.kind === "zmove" || this.drag.kind === "node")) {
                 this.justDragged = true;
                 setTimeout(() => (this.justDragged = false), 0); // the click event of this same gesture fires right after pointerup
-                const target = this.hitNode(e.clientX, e.clientY);
-                if (target && target.ip !== this.drag.ip) {
-                    this.addDraft(this.drag.ip, target.ip);
-                    this.pendingParent = "";
+            }
+            if (this.drag.kind === "link") {
+                this.suppressMenu = true;
+                setTimeout(() => (this.suppressMenu = false), 100);
+                if (!this.drag.moved) {
+                    if (this.zones) {
+                        this.moveAcross(this.drag.ip);
+                    }
+                } else {
+                    const target = this.hitNode(e.clientX, e.clientY);
+                    if (target && target.ip !== this.drag.ip) {
+                        this.addDraft(this.drag.ip, target.ip);
+                        this.pendingParent = "";
+                    }
                 }
+            }
+            if (this.drag.kind === "zmove" && this.drag.moved && this.drag.over) {
+                const r = this.$refs.canvas.getBoundingClientRect();
+                this.dropChoice = {
+                    a: this.drag.ip,
+                    b: this.drag.over,
+                    x: Math.max(8, Math.min(e.clientX - r.left, this.size.w - 250)),
+                    y: Math.max(8, Math.min(e.clientY - r.top, this.size.h - 180)),
+                };
+                this.dragPos = null;
+            } else if (this.drag.kind === "zmove" && this.drag.moved) {
+                this.moveToZone(this.drag.ips, this.zoneAt(this.screenToWorld(e.clientX, e.clientY).x));
+                this.dragPos = null;
             }
             if (this.drag.kind === "node" && this.drag.moved) {
                 for (const ip of this.drag.ips) {
@@ -1273,6 +2303,7 @@ export default {
             }
             if (this.drag.kind === "pan" && !this.drag.moved) {
                 this.groupIps = []; // a plain click on the background clears the selection
+                this.clearFilter();
             }
             if (this.drag.kind === "box") {
                 this.finishBox();
@@ -1280,6 +2311,7 @@ export default {
             this.drag = null;
             this.linkDrag = null;
             this.dropIp = "";
+            this.dropZone = "";
         },
 
         /** Select the devices inside the rubber box (Ctrl / Cmd adds to the current selection). */
@@ -1290,6 +2322,7 @@ export default {
             if (!b || (b.w < 4 && b.h < 4)) {
                 if (!add) {
                     this.groupIps = [];
+                    this.clearFilter();
                 }
                 return;
             }
@@ -1384,6 +2417,14 @@ export default {
     padding: 0.4rem 0.6rem 0.35rem;
     box-sizing: border-box;
     overflow: hidden;
+}
+.topo-edit-page:fullscreen {
+    height: 100vh;
+    max-height: 100vh;
+    background: var(--bs-body-bg, #fff);
+}
+.dark .topo-edit-page:fullscreen {
+    background: #0d1117;
 }
 .edit-head {
     display: flex;
@@ -1553,6 +2594,61 @@ export default {
     background: none;
     cursor: pointer;
 }
+.zone rect {
+    stroke-width: 2.5;
+}
+.zone-unlinked rect {
+    fill: rgba(245, 158, 11, 0.09);
+    stroke: #f59e0b;
+    stroke-dasharray: 10 7;
+}
+.zone-linked rect {
+    fill: rgba(37, 99, 235, 0.08);
+    stroke: #2563eb;
+}
+.zone.target rect {
+    stroke-width: 7;
+}
+.zone-sub {
+    font-size: 17px;
+    font-weight: 600;
+    fill: #64748b;
+    pointer-events: none;
+}
+.zone-split {
+    stroke: #94a3b8;
+    stroke-dasharray: 6 6;
+}
+.zone-title {
+    font-size: 34px;
+    font-weight: 700;
+    pointer-events: none;
+}
+.zone-empty {
+    font-size: 18px;
+    fill: #64748b;
+    pointer-events: none;
+}
+.zone-unlinked .zone-title,
+.count-unlinked {
+    fill: #b45309;
+    color: #b45309;
+}
+.zone-linked .zone-title,
+.count-linked {
+    fill: #2563eb;
+    color: #2563eb;
+}
+.dark .zone-unlinked .zone-title,
+.dark .count-unlinked {
+    fill: #fbbf24;
+    color: #fbbf24;
+}
+.dark .zone-linked .zone-title,
+.dark .count-linked {
+    fill: #60a5fa;
+    color: #60a5fa;
+}
 .edge-hit {
     fill: none;
     stroke: transparent;
@@ -1572,6 +2668,19 @@ export default {
     stroke-linecap: round;
     pointer-events: none;
 }
+.edge-auto {
+    fill: none;
+    stroke: #64748b;
+    stroke-width: 2;
+    stroke-dasharray: 7 4;
+    pointer-events: none;
+}
+.drop-pop {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 240px;
+}
 .edge-rubber {
     fill: none;
     stroke: #94a3b8;
@@ -1580,6 +2689,9 @@ export default {
 }
 .node {
     cursor: pointer;
+}
+.node .hit {
+    fill: transparent;
 }
 .node .body {
     fill: #94a3b8;

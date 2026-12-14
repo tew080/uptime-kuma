@@ -88,11 +88,11 @@ function _saveToDisk() {
     try {
         fs.mkdirSync(path.dirname(ACK_STORE_FILE), { recursive: true });
         const tmp = ACK_STORE_FILE + ".tmp";
-        fs.writeFileSync(tmp, body, "utf8");
+        fs.writeFileSync(tmp, body, { encoding: "utf8", mode: 0o600 }); // the file holds bot tokens: owner-only (no effect on Windows)
         try {
             fs.renameSync(tmp, ACK_STORE_FILE);
         } catch {
-            fs.writeFileSync(ACK_STORE_FILE, body, "utf8"); // บาง Windows ล็อกไฟล์ (เช่น antivirus) -> เขียนตรง
+            fs.writeFileSync(ACK_STORE_FILE, body, { encoding: "utf8", mode: 0o600 }); // บาง Windows ล็อกไฟล์ (เช่น antivirus) -> เขียนตรง
             try { fs.unlinkSync(tmp); } catch { /* ignore */ }
         }
     } catch (e) {

@@ -24,6 +24,8 @@
 import NetworkTopologyMap from "../components/NetworkTopologyMap.vue";
 
 const STATUS_RANK = { down: 0, pending: 1, maintenance: 2, up: 3, unknown: 4, paused: 5 };
+const REFRESH_MS = 2000; // heartbeats arrive all the time: the map reads them at this pace, not on every beat
+const POPUP_CLASS = "network-map-popup";
 
 // <pure>
 const STATUS_KEY = { 0: "down", 1: "up", 2: "pending", 3: "maintenance" };
@@ -111,11 +113,26 @@ function buildRows(list, hb, now) {
 }
 // </pure>
 
+/**
+ * @param {object} root the app root ($root)
+ * @returns {object[]} rows of all IPv4 monitors, worst status first
+ */
+function snapshotRows(root) {
+    const out = buildRows(root.monitorList || {}, root.heartbeatList || {}, Date.now());
+    out.sort((a, b) => (STATUS_RANK[a.statusKey] ?? 9) - (STATUS_RANK[b.statusKey] ?? 9) || a.name.localeCompare(b.name));
+    return out;
+}
+
+/** What the map actually draws: when this is unchanged, nothing has to be re-rendered. */
+function rowsSignature(list) {
+    return list.map((r) => `${r.id}|${r.name}|${r.host}|${r.statusKey}|${r.downFor}`).join("\n");
+}
+
 export default {
     components: { NetworkTopologyMap },
 
     data() {
-        return { now: Date.now() };
+        return { rows: snapshotRows(this.$root) };
     },
 
     computed: {
@@ -126,22 +143,49 @@ export default {
         L() {
             return (en, th) => (String(this.$i18n?.locale || "en").toLowerCase().startsWith("th") ? th : en);
         },
+    },
 
-        /** Build the same row shape the embedded map expects, from $root.monitorList + heartbeats. */
-        rows() {
-            const out = buildRows(this.$root.monitorList || {}, this.$root.heartbeatList || {}, this.now);
-            out.sort((a, b) => (STATUS_RANK[a.statusKey] ?? 9) - (STATUS_RANK[b.statusKey] ?? 9) || a.name.localeCompare(b.name));
-            return out;
+    watch: {
+        "$root.monitorList"() {
+            this.refresh();
+        },
+        isPopup() {
+            this.syncPopup();
         },
     },
 
+    created() {
+        this.rowsSig = rowsSignature(this.rows);
+    },
+
     mounted() {
+        this.syncPopup();
         // outage durations keep counting even when no new heartbeat arrives
-        this.clock = setInterval(() => (this.now = Date.now()), 15000);
+        this.clock = setInterval(() => this.refresh(), REFRESH_MS);
     },
 
     beforeUnmount() {
         clearInterval(this.clock);
+        document.body.classList.remove(POPUP_CLASS);
+    },
+
+    methods: {
+        /** Build the same row shape the embedded map expects, from $root.monitorList + heartbeats; only replaced when something visible changed. */
+        refresh() {
+            if (document.hidden) {
+                return;
+            }
+            const out = snapshotRows(this.$root);
+            const sig = rowsSignature(out);
+            if (sig !== this.rowsSig) {
+                this.rowsSig = sig;
+                this.rows = out;
+            }
+        },
+
+        syncPopup() {
+            document.body.classList.toggle(POPUP_CLASS, this.isPopup);
+        },
     },
 };
 </script>
@@ -183,9 +227,10 @@ export default {
 </style>
 
 <style>
-/* When opened as popup=1, hide site chrome (unscoped: these elements belong to the app shell) */
-body:has(.network-map-page.popup) .sidebar,
-body:has(.network-map-page.popup) nav.navbar {
+/* When opened as popup=1, hide site chrome (unscoped: these elements belong to the app shell).
+   A class on <body> instead of :has(), which made the browser re-check the whole page after every change on the map */
+body.network-map-popup .sidebar,
+body.network-map-popup nav.navbar {
     display: none !important;
 }
 </style>

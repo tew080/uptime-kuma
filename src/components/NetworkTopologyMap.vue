@@ -19,6 +19,7 @@
             <summary class="fw-semibold">
                 {{ L("Map data", "ข้อมูลแผนที่") }}
                 <span class="text-secondary fw-normal small ms-2">{{ sourceSummary }}</span>
+                <span v-if="running" class="badge bg-primary ms-2"><span class="spinner-border spinner-border-sm topo-spin" aria-hidden="true"></span> {{ discShort }}</span>
             </summary>
 
             <div class="row g-2 mt-0">
@@ -72,17 +73,30 @@
                             <option value="all">{{ L("All monitored IPv4", "ทุก IPv4 ที่ monitor") }}</option>
                         </select>
                         <button type="button" class="btn btn-sm btn-primary" :disabled="busy || running || !community" @click="startDiscovery">
-                            {{ L("Run discovery", "เริ่มค้นพบ") }}
+                            <span v-if="running" class="spinner-border spinner-border-sm topo-spin" aria-hidden="true"></span>
+                            {{ running ? L("Discovering…", "กำลังค้นพบ…") : L("Run discovery", "เริ่มค้นพบ") }}
                         </button>
                         <button v-if="running" type="button" class="btn btn-sm btn-outline-danger" @click="stopDiscovery">{{ L("Stop", "หยุด") }}</button>
                         <button v-if="topo && topo.discovery && !running" type="button" class="btn btn-sm btn-outline-secondary" :disabled="busy" @click="clear('discovery')">
                             {{ L("Clear", "ล้าง") }}
                         </button>
-                        <span v-if="running" class="small text-secondary">{{ progress.done }} / {{ progress.total }} · OK {{ progress.ok }} · {{ L("failed", "ล้มเหลว") }} {{ progress.failed }}</span>
                     </div>
-                    <div v-if="running" class="progress mt-1" style="height: 6px" role="progressbar">
-                        <div class="progress-bar" :style="{ width: (progress.total ? (progress.done / progress.total) * 100 : 0) + '%' }"></div>
+                    <div v-if="running" class="topo-running mt-2" role="status" aria-live="polite">
+                        <div class="d-flex flex-wrap align-items-center gap-2">
+                            <span class="spinner-border spinner-border-sm text-primary" aria-hidden="true"></span>
+                            <b>{{ L("Working: searching LLDP/CDP neighbours", "กำลังทำงาน: ค้นหาเพื่อนบ้าน LLDP/CDP") }}</b>
+                            <span v-if="progress.total">{{ progress.done }} / {{ progress.total }} · OK {{ progress.ok }} · {{ L("failed", "ล้มเหลว") }} {{ progress.failed }}</span>
+                            <span v-else>{{ L("waiting for progress from the server…", "รอรายงานความคืบหน้าจาก server…") }}</span>
+                            <span v-if="disc && disc.mine" class="ms-auto text-secondary">{{ elapsedText }}</span>
+                        </div>
+                        <div class="progress mt-1" style="height: 10px" role="progressbar">
+                            <div class="progress-bar progress-bar-striped progress-bar-animated" :style="{ width: (progress.total ? Math.max(3, (progress.done / progress.total) * 100) : 100) + '%' }"></div>
+                        </div>
+                        <div v-if="discNote" class="small text-secondary mt-1">{{ discNote }}</div>
+                        <div class="small text-secondary mt-1">{{ L("This can take several minutes. You can keep using the page.", "อาจใช้เวลาหลายนาที ใช้หน้านี้ต่อได้ตามปกติ") }}</div>
                     </div>
+                    <div v-else-if="discDone" class="topo-running done mt-2" role="status">{{ discDone }}</div>
+                    <div v-if="working" class="small mt-1 text-primary" role="status"><span class="spinner-border spinner-border-sm topo-spin" aria-hidden="true"></span> {{ working }}</div>
                     <div v-if="discMsg" class="small mt-1 text-danger">{{ discMsg }}</div>
                     <div class="text-secondary small mt-1">
                         {{ L("The community is only sent to the server for this run and is never stored.", "community ถูกส่งไปที่ server เฉพาะรอบนี้ และไม่ถูกบันทึก") }}
@@ -218,10 +232,21 @@
                     class="btn btn-sm"
                     :class="showUnlinked ? 'btn-outline-secondary' : 'btn-primary'"
                     :aria-pressed="!showUnlinked"
-                    :title="L('Hide healthy devices with no links (down/pending always stay visible)', 'ซ่อนอุปกรณ์ปกติที่ยังไม่มีเส้นเชื่อม (อุปกรณ์ล่ม/รอตรวจยังแสดงเสมอ)')"
+                    :title="L('Hide every device with no links, including down ones (they stay in the Down list)', 'ซ่อนอุปกรณ์ที่ยังไม่มีเส้นเชื่อมทั้งหมด รวมตัวที่ล่ม (ยังดูได้ในรายการ “ล่ม”)')"
                     @click="showUnlinked = !showUnlinked; userMoved = false"
                 >
                     {{ showUnlinked ? L("Hide unlinked", "ซ่อนที่ยังไม่จัด") : L("Show unlinked", "แสดงที่ยังไม่จัด") }}
+                </button>
+                <button
+                    v-if="hasSavedPos"
+                    type="button"
+                    class="btn btn-sm"
+                    :class="useSaved ? 'btn-primary' : 'btn-outline-secondary'"
+                    :aria-pressed="useSaved"
+                    :title="L('Use the device positions you arranged in the editor (off = automatic layout)', 'ใช้ตำแหน่งอุปกรณ์ที่จัดไว้ในหน้าแก้ไขผัง (ปิด = จัดอัตโนมัติ)')"
+                    @click="toggleSavedPos"
+                >
+                    {{ L("Saved positions", "ตำแหน่งที่จัดไว้") }}
                 </button>
                 <button type="button" class="btn btn-sm" :class="animate ? 'btn-primary' : 'btn-outline-secondary'" :aria-pressed="animate" :title="L('Decorative moving dots (not traffic)', 'จุดวิ่งตกแต่ง (ไม่ใช่ทราฟฟิก)')" @click="toggleAnimate">
                     {{ L("Animation", "อนิเมชั่น") }}
@@ -260,14 +285,16 @@
                 <span>{{ graphNodes.length }} {{ L("devices", "อุปกรณ์") }} · {{ drawEdges.length }} {{ L("links", "เส้นเชื่อม") }}</span>
                 <span v-if="unlinkedCount">· {{ unlinkedCount }} {{ L("unlinked", "ยังไม่จัด") }}</span>
                 <span v-if="hiddenUnlinkedCount">· {{ hiddenUnlinkedCount }} {{ L("unlinked hidden", "ซ่อนที่ยังไม่จัด") }}</span>
+                <span v-if="hiddenDownCount" class="text-danger">· {{ L("down among hidden:", "ในที่ซ่อนมีตัวล่ม") }} {{ hiddenDownCount }}</span>
                 <span v-if="hiddenEdges">· {{ hiddenEdges }} {{ L("outside this view", "อยู่นอกมุมมองนี้") }}</span>
+                <span v-if="running" class="text-primary fw-semibold">· <span class="spinner-border spinner-border-sm topo-spin" aria-hidden="true"></span> {{ discShort }}</span>
                 <span v-if="searchMiss" class="text-danger">· {{ L("Not found", "ไม่พบ") }}</span>
                 <span v-if="cleanLinks.invalid" class="text-danger">· {{ cleanLinks.invalid }} {{ L("invalid links ignored", "เส้นข้อมูลเสีย ไม่นำมาแสดง") }}</span>
                 <span v-if="lastDataText" class="ms-auto">{{ L("Latest check", "ตรวจล่าสุด") }} {{ lastDataText }}</span>
             </div>
 
             <div class="topo-body">
-                <div ref="wrap" class="topo-canvas" :class="['t-cyber', { still: !animate, stale: stale }]">
+                <div ref="wrap" class="topo-canvas" :class="['t-cyber', { still: !animate, stale: stale, moving: moving }]">
                     <div class="ambient" aria-hidden="true">
                         <i v-for="p in particles" :key="p.id" :style="p.style"></i>
                     </div>
@@ -287,7 +314,7 @@
                             <g class="decor">
                                 <path v-for="(d, i) in decorPaths" :key="theme + i" :d="d" />
                             </g>
-                            <g :key="'edges-' + layoutRev" class="edges">
+                            <g class="edges">
                                 <template v-for="e in drawEdges" :key="e.key">
                                     <!-- colour picked in the editor: a coloured band under the link, so status colour / dashes on top stay readable -->
                                     <path v-if="e.color" :d="e.d" class="edge-tint" :class="{ dim: e.dim }" :style="{ stroke: e.color }" />
@@ -301,7 +328,7 @@
                                     </path>
                                 </template>
                             </g>
-                            <g v-if="animate" :key="'pulses-' + layoutRev" class="pulses">
+                            <g v-if="animate" class="pulses">
                                 <path v-for="p in pulses" :key="p.key" :d="p.d" pathLength="100" class="pulse" :class="{ sel: p.sel }" :style="p.style" />
                             </g>
                             <g>
@@ -309,7 +336,7 @@
                                     v-for="n in drawNodes"
                                     :key="n.ip"
                                     class="node"
-                                    :class="['s-' + n.status, { sel: n.ip === selectedIp, dim: n.dim, card: n.card, hub: n.hub, linked: n.linked, unlinked: !n.linked }]"
+                                    :class="['s-' + n.status, { sel: n.ip === selectedIp, dim: n.dim, card: n.card, hub: n.hub, beat: n.beat, linked: n.linked, unlinked: !n.linked }]"
                                     :style="{ transform: `translate(${n.x}px, ${n.y}px)` }"
                                     tabindex="0"
                                     role="button"
@@ -321,6 +348,8 @@
                                 >
                                     <circle v-if="n.status === 'down'" class="ripple" :r="n.r + 3" />
                                     <circle v-if="n.status === 'down'" class="ripple late" :r="n.r + 3" />
+                                    <circle v-if="n.ip === selectedIp && !n.card" class="sel-ring" :r="n.r + 10" />
+                                    <rect v-else-if="n.ip === selectedIp" class="sel-ring run" x="-60" y="-21" width="120" height="42" rx="13" />
                                     <g class="pop" :style="n.style">
                                         <template v-if="n.card">
                                             <rect class="body" x="-54" y="-15" width="108" height="30" rx="7" />
@@ -433,10 +462,12 @@ import { buildTopologyDemo } from "../utils/NetworkTopologyDemo.js";
 // === TOPOLOGY_DEMO end ===
 
 const CALL_TIMEOUT_MS = 15000;
+const DISCOVERY_QUIET_MS = 90000; // no progress and no "running" for this long: stop showing it as working
 const MAX_CFG_BYTES = 900 * 1024; // socket.io default maxHttpBufferSize is 1 MB: a bigger message would drop the connection
 const THEME_KEY = "networkMapTheme";
 const ANIMATE_KEY = "networkMapAnimate";
-const MAX_PULSES = 160; // keeps large maps smooth
+const SAVED_POS_KEY = "networkMapUseSaved";
+const MAX_PULSES = 48; // every moving dot is repainted each frame: a few are enough to show the flow
 const MAX_LABELS = 140;
 
 // <pure>
@@ -550,6 +581,87 @@ function hash01(s) {
 const edgeKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 
 /**
+ * Spanning tree of one component that keeps every drawn parent above its child.
+ * Links without a direction (LLDP/CDP) only attach devices that have no drawn parent.
+ */
+function directedTree(members, adj, manualParents, cfgParent, cmp) {
+    const level = new Map();
+    const levelOf = (ip) => {
+        if (!level.has(ip)) {
+            level.set(ip, 0);
+            level.set(ip, Math.max(0, ...(manualParents.get(ip) || []).map((p) => levelOf(p) + 1)));
+        }
+        return level.get(ip);
+    };
+    // several drawn parents: the device hangs under the deepest one
+    const main = new Map([ ...manualParents ].map(([ c, ups ]) => [ c, ups.reduce((a, b) => (levelOf(b) > levelOf(a) ? b : a)) ]));
+    const topOf = (ip, stop) => {
+        const seen = new Set();
+        while (main.has(ip) && !stop.has(main.get(ip)) && !seen.has(ip)) {
+            seen.add(ip);
+            ip = main.get(ip);
+        }
+        return ip;
+    };
+    const size = new Map();
+    for (const ip of members) {
+        if (main.has(ip)) {
+            const top = topOf(ip, new Map());
+            size.set(top, (size.get(top) || 0) + 1);
+        }
+    }
+    const root = members.slice().sort((a, b) => (main.has(a) ? 1 : 0) - (main.has(b) ? 1 : 0)
+        || (size.get(b) || 0) - (size.get(a) || 0)
+        || (cfgParent.has(a) ? 1 : 0) - (cfgParent.has(b) ? 1 : 0)
+        || adj.get(b).size - adj.get(a).size || cmp(a, b))[0];
+
+    const depth = new Map([ [ root, 0 ] ]);
+    const order = [ root ];
+    const parentOf = new Map();
+    let row = [ root ];
+    while (order.length < members.length) {
+        const next = new Map();
+        for (const u of row) {
+            for (const v of adj.get(u)) {
+                if (!depth.has(v) && (!main.has(v) || main.get(v) === u)) {
+                    next.set(v, [ ...(next.get(v) || []), u ]);
+                }
+            }
+        }
+        if (!next.size) {
+            // only reachable through one of its own children: bring in the top of that drawn tree
+            for (const u of order) {
+                const v = [ ...adj.get(u) ].sort(cmp).find((x) => !depth.has(x));
+                if (v) {
+                    next.set(topOf(v, depth), [ u ]);
+                    break;
+                }
+            }
+        }
+        if (!next.size) {
+            break;
+        }
+        row = [ ...next.keys() ].sort(cmp);
+        for (const v of row) {
+            const pref = next.get(v).filter((u) => cfgParent.get(v)?.has(u));
+            const up = (pref.length ? pref : next.get(v)).sort((a, b) => adj.get(b).size - adj.get(a).size || cmp(a, b))[0];
+            depth.set(v, depth.get(up) + 1);
+            parentOf.set(v, up);
+            order.push(v);
+        }
+    }
+    order.sort((a, b) => depth.get(a) - depth.get(b));
+    const children = new Map(order.map((x) => [ x, [] ]));
+    for (const [ v, up ] of parentOf) {
+        children.get(up).push(v);
+    }
+    for (const list of children.values()) {
+        list.sort(cmp);
+    }
+    return { root, order, depth, children, parentOf };
+}
+
+/**
  * Split the graph into connected components and build a spanning tree (by uplink) for each.
  * @param {string[]} ips
  * @param {{a:string,b:string,parent?:string|null}[]} edges
@@ -560,9 +672,14 @@ function buildForest(ips, edges, rootIp, nameOf) {
     const all = [ ...new Set(ips) ];
     const adj = new Map(all.map((ip) => [ ip, new Set() ]));
     const cfgParent = new Map();
+    const manualParents = new Map(); // child -> parents drawn by the user: these decide who is on top
     for (const e of edges) {
         if (!adj.has(e.a) || !adj.has(e.b) || e.a === e.b) {
             continue;
+        }
+        if (e.manual && e.parent) {
+            const child = e.parent === e.a ? e.b : e.a;
+            manualParents.set(child, [ ...(manualParents.get(child) || []), e.parent ]);
         }
         adj.get(e.a).add(e.b);
         adj.get(e.b).add(e.a);
@@ -593,6 +710,11 @@ function buildForest(ips, edges, rootIp, nameOf) {
                     members.push(v);
                 }
             }
+        }
+        // a root picked by the user wins over the drawn direction
+        if (!(rootIp && members.includes(rootIp)) && members.some((ip) => manualParents.has(ip))) {
+            comps.push(directedTree(members, adj, manualParents, cfgParent, cmp));
+            continue;
         }
         const root = rootIp && members.includes(rootIp)
             ? rootIp
@@ -925,9 +1047,19 @@ function packComponents(parts, orphans, aspect) {
     let orphanY = 0;
     if (orphans.length) {
         const linked = boundsOf(pos.values());
-        const wide = pos.size ? linked.maxX - linked.minX : Math.sqrt(orphans.length * aspect) * GAP;
-        const cols = Math.max(1, Math.min(orphans.length, Math.floor(wide / GAP)));
-        const x0 = pos.size ? linked.minX : 0;
+        const linkedW = pos.size ? linked.maxX - linked.minX : 0;
+        const top = pos.size ? linked.maxY - linked.minY + GAP * 2 : 0;
+        // the column count that lets the whole picture be shown at the largest zoom, so the screen width is used
+        let cols = 1;
+        let best = 0;
+        for (let c = 1; c <= orphans.length; c++) {
+            const score = Math.min(aspect / Math.max(linkedW, c * GAP), 1 / (top + Math.ceil(orphans.length / c) * GAP));
+            if (score > best) {
+                best = score;
+                cols = c;
+            }
+        }
+        const x0 = pos.size ? (linked.minX + linked.maxX - cols * GAP) / 2 : 0; // centred under the linked devices
         orphanY = pos.size ? linked.maxY + GAP * 2 : 0;
         orphans.forEach((ip, i) => {
             pos.set(ip, { x: x0 + ((i % cols) + 0.5) * GAP, y: orphanY + Math.floor(i / cols) * GAP });
@@ -944,7 +1076,7 @@ function packComponents(parts, orphans, aspect) {
  * @param {(ip:string)=>string} nameOf
  * @param {{w:number,h:number}} viewport
  */
-function buildLayout(theme, ips, edges, rootIp, nameOf = (x) => x, viewport = { w: 1200, h: 700 }) {
+function buildLayout(theme, ips, edges, rootIp, nameOf = (x) => x, viewport = { w: 1200, h: 700 }, fixed = null) {
     const forest = buildForest(ips, edges, rootIp, nameOf);
     const aspect = Math.min(3, Math.max(0.6, viewport.w / Math.max(viewport.h, 1)));
     const stretch = Math.min(2, Math.max(1, aspect));
@@ -995,7 +1127,39 @@ function buildLayout(theme, ips, edges, rootIp, nameOf = (x) => x, viewport = { 
             best.pos.get(ip).level = level;
         }
     }
-    return { theme, pos: best.pos, webs: best.webs, orphanY: best.orphanY, bounds: best.bounds, orphans: forest.orphans, tree, parentOf };
+
+    // positions dragged in the editor win; the devices without one keep their automatic shape as a block under them
+    let webs = best.webs;
+    let bounds = best.bounds;
+    if (fixed && fixed.size) {
+        const placed = [];
+        const rest = [];
+        for (const [ ip, p ] of best.pos) {
+            const f = fixed.get(ip);
+            if (f) {
+                p.x = f.x;
+                p.y = f.y;
+                placed.push(p);
+            } else {
+                rest.push(p);
+            }
+        }
+        if (placed.length && rest.length) {
+            const pb = boundsOf(placed);
+            const rb = boundsOf(rest);
+            const dx = pb.minX - rb.minX;
+            const dy = pb.maxY + GAP * 3 - rb.minY;
+            for (const p of rest) {
+                p.x += dx;
+                p.y += dy;
+            }
+        }
+        if (placed.length) {
+            webs = []; // the radial rings no longer match the moved devices
+            bounds = boundsOf(best.pos.values());
+        }
+    }
+    return { theme, pos: best.pos, webs, orphanY: best.orphanY, bounds, orphans: forest.orphans, tree, parentOf };
 }
 
 /** SVG path of one link, drawn from the upstream end (p1) to the downstream end (p2). */
@@ -1198,6 +1362,12 @@ export default {
             busy: false,
             cfgMsg: null,
             discMsg: "",
+            disc: null, // a discovery run being followed: { startedAt, lastSignal, prevFinished, sawRunning, mine }
+            discElapsed: 0,
+            discNote: "",
+            discDone: "",
+            discTimer: null,
+            working: "", // other slow actions (import / clear)
             /* manageOpen removed: use dataPanelOpen */
             dataPanelOpen: false,
             rootIp: "",
@@ -1223,8 +1393,10 @@ export default {
             // === TOPOLOGY_DEMO end ===
             theme: themeOf(readPref(THEME_KEY, "cyber")),
             animate: readPref(ANIMATE_KEY, "0") === "1",
+            useSaved: readPref(SAVED_POS_KEY, "1") === "1", // use the positions dragged in the editor
+            layoutStore: {}, // ip -> {x,y} last stored by the editor
             layout: markRaw(buildLayout("web", [], [], "")),
-            layoutRev: 0,
+            moving: false, // dragging / zooming: effects pause so the map follows the pointer
             search: "",
             searchMiss: false,
             statusFilter: "",
@@ -1282,24 +1454,15 @@ export default {
 
         /**
          * IPs sent to the layout engine.
-         * Healthy devices with no links can be hidden to free space; down / pending / maintenance
-         * always stay visible so outages are not missing from the map (e.g. the red side list).
+         * "Hide unlinked" hides every device with no link, whatever its status; down ones stay in the Down list.
          */
         mapIps() {
             if (this.showUnlinked) {
                 return this.viewIps;
             }
             const keep = this.linkedIps;
-            const root = this.rootIp;
-            const sel = this.selectedIp;
-            return this.viewIps.filter((ip) => {
-                if (keep.has(ip) || ip === root || ip === sel) {
-                    return true;
-                }
-                // always show attention statuses even when "hide unlinked" is on
-                const st = this.nodeByIp.get(ip)?.status;
-                return st === "down" || st === "pending" || st === "maintenance";
-            });
+            // the root and the device picked from the Down list or the search are still drawn
+            return this.viewIps.filter((ip) => keep.has(ip) || ip === this.rootIp || ip === this.selectedIp);
         },
 
         /** All links after validation */
@@ -1314,7 +1477,11 @@ export default {
 
         /** Links whose both ends are devices of this view */
         graphEdges() {
-            return this.cleanLinks.edges.filter((e) => this.nodeByIp.has(e.a) && this.nodeByIp.has(e.b));
+            // mark the parent → child direction the user drew: the tree layout keeps it
+            const drawn = new Map(this.uplinks.map((u) => [ edgeKey(u.parentIp, u.childIp), u.parentIp ]));
+            return this.cleanLinks.edges
+                .filter((e) => this.nodeByIp.has(e.a) && this.nodeByIp.has(e.b))
+                .map((e) => (drawn.has(edgeKey(e.a, e.b)) ? { ...e, parent: drawn.get(edgeKey(e.a, e.b)), manual: true } : e));
         },
 
         hiddenEdges() {
@@ -1370,9 +1537,37 @@ export default {
         /** Changes only when the structure changes, so heartbeats do not recompute the layout */
         structureKey() {
             const ips = this.mapIps.slice().sort().join(",");
-            const links = this.graphEdges.map((e) => `${e.a}>${e.b}>${e.parent || ""}`).sort().join(",");
+            const links = this.graphEdges.map((e) => `${e.a}>${e.b}>${e.parent || ""}${e.manual ? "!" : ""}`).sort().join(",");
             const shape = Math.round((this.size.w / this.size.h) * 4) / 4;
-            return `${this.theme}|${this.rootIp}|${this.showUnlinked}|${shape}|${ips}|${links}`;
+            return `${this.theme}|${this.rootIp}|${this.showUnlinked}|${shape}|${ips}|${links}|${this.fixedKey}`;
+        },
+
+        /** Positions from the editor that apply to the devices on the map (empty when switched off) */
+        fixedPos() {
+            const m = new Map();
+            if (!this.useSaved || this.demoOn) {
+                return m;
+            }
+            for (const ip of this.mapIps) {
+                const p = this.layoutStore[ip];
+                if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) {
+                    m.set(ip, { x: p.x, y: p.y });
+                }
+            }
+            return m;
+        },
+
+        fixedKey() {
+            let k = "";
+            for (const [ ip, p ] of this.fixedPos) {
+                k += `${ip}:${Math.round(p.x)},${Math.round(p.y)};`;
+            }
+            return k;
+        },
+
+        /** Is there any editor position for a device on the map? (shows the on / off button) */
+        hasSavedPos() {
+            return this.mapIps.some((ip) => this.layoutStore[ip]);
         },
 
         rootChoices() {
@@ -1414,6 +1609,8 @@ export default {
                         ...n,
                         ...p,
                         hub: deg >= 4,
+                        // a few steady devices breathe softly: life on the map without animating every node
+                        beat: n.status === "up" && linked && hash01(`${n.ip}-beat`) < 0.04,
                         linked,
                         r: (this.theme === "tree" || this.theme === "cyber" ? 9.5 : p.level === 0 ? 16 : Math.min(14, 7.5 + Math.sqrt(deg) * (deg >= 4 ? 1.6 : 1))) + (n.status === "down" ? 2 : 0),
                         mark: info.mark,
@@ -1525,7 +1722,8 @@ export default {
 
         /** Keeps lines visible when the map is zoomed far out */
         lineScale() {
-            return Math.min(3, Math.max(1, 0.9 / this.view.k)).toFixed(2);
+            // steps of 0.1: a smaller change would restyle every line for nothing
+            return (Math.round(Math.min(3, Math.max(1, 0.9 / this.view.k)) * 10) / 10).toFixed(1);
         },
 
         /** Screen-space labels placed by priority; a label that would overlap another one is skipped */
@@ -1597,7 +1795,7 @@ export default {
         },
 
         running() {
-            return !!this.topo?.running;
+            return !!this.disc || !!this.topo?.running;
         },
 
         sourceSummary() {
@@ -1630,23 +1828,15 @@ export default {
             return n;
         },
 
-        /** Unlinked devices that are currently hidden (healthy only — down/pending stay on the map). */
+        /** Unlinked devices that are currently hidden */
         hiddenUnlinkedCount() {
-            if (this.showUnlinked) {
-                return 0;
-            }
-            const keep = this.linkedIps;
-            let n = 0;
-            for (const n0 of this.graphNodes) {
-                if (keep.has(n0.ip)) {
-                    continue;
-                }
-                if (n0.status === "down" || n0.status === "pending" || n0.status === "maintenance") {
-                    continue;
-                }
-                n++;
-            }
-            return n;
+            const shown = new Set(this.mapIps);
+            return this.graphNodes.filter((n) => !shown.has(n.ip)).length;
+        },
+
+        hiddenDownCount() {
+            const shown = new Set(this.mapIps);
+            return this.downNodes.filter((n) => !shown.has(n.ip)).length;
         },
 
         linkedIps() {
@@ -1707,6 +1897,16 @@ export default {
             );
         },
 
+        discShort() {
+            const n = this.progress.total ? ` ${this.progress.done}/${this.progress.total}` : "…";
+            return this.L("Discovering", "กำลังค้นพบ") + n;
+        },
+
+        elapsedText() {
+            const s = this.discElapsed;
+            return `${this.L("elapsed", "ผ่านไป")} ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+        },
+
         discoveryText() {
             const d = this.topo.discovery;
             return this.L(
@@ -1730,6 +1930,15 @@ export default {
         },
         structureKey() {
             this.relayout();
+        },
+        topo: {
+            immediate: true,
+            handler(t) {
+                if (t && t.layout && typeof t.layout === "object") {
+                    this.layoutStore = t.layout;
+                }
+                this.checkDiscovery(t);
+            },
         },
         // a new theme or root re-frames the map even after the user has panned or zoomed
         search() {
@@ -1758,6 +1967,15 @@ export default {
             },
             topologyProgress: (p) => {
                 this.progress = p || this.progress;
+                const finished = this.progress.total > 0 && this.progress.done >= this.progress.total;
+                if (this.disc) {
+                    this.disc.lastSignal = Date.now();
+                    if (finished) {
+                        this.load();
+                    }
+                } else if (this.progress.total > 0 && !finished) {
+                    this.trackDiscovery(false); // a run started elsewhere
+                }
             },
         };
         try {
@@ -1802,6 +2020,8 @@ export default {
             // ignore
         }
         this.ro?.disconnect();
+        clearTimeout(this.movingTimer);
+        clearInterval(this.discTimer);
         document.removeEventListener("fullscreenchange", this._onFs);
     },
 
@@ -1865,6 +2085,7 @@ export default {
                 return;
             }
             this.busy = true;
+            this.working = this.L("Importing cfg…", "กำลังนำเข้าไฟล์ cfg…");
             try {
                 const res = await this.call("importTopologyCfg", await file.text());
                 const s = res.summary;
@@ -1872,29 +2093,108 @@ export default {
             } catch (err) {
                 this.cfgMsg = { ok: false, text: err.message };
             } finally {
+                this.working = "";
                 this.busy = false;
             }
         },
 
+        /**
+         * Follow a run until the server reports its result, whatever the start call answers.
+         * @param {boolean} mine true when started with the button here
+         * @returns {void}
+         */
+        trackDiscovery(mine) {
+            if (this.disc) {
+                return;
+            }
+            this.disc = {
+                startedAt: Date.now(),
+                lastSignal: Date.now(),
+                prevFinished: this.topo?.discovery?.finishedAt || null,
+                sawRunning: false,
+                mine,
+            };
+            this.discElapsed = 0;
+            this.discNote = "";
+            this.discDone = "";
+            clearInterval(this.discTimer);
+            this.discTimer = setInterval(() => this.tickDiscovery(), 1000);
+        },
+
+        endDiscovery(text) {
+            clearInterval(this.discTimer);
+            this.disc = null;
+            this.discNote = "";
+            this.discDone = text;
+        },
+
+        tickDiscovery() {
+            if (!this.disc) {
+                return;
+            }
+            this.discElapsed = Math.floor((Date.now() - this.disc.startedAt) / 1000);
+            if (this.discElapsed % 5 === 0) {
+                this.load();
+            }
+            if (this.topo?.running !== true && Date.now() - this.disc.lastSignal > DISCOVERY_QUIET_MS) {
+                this.endDiscovery(this.L("No more status from the server. Check the “Last run” line for the result.", "ไม่ได้รับสถานะจาก server แล้ว ให้ดูผลที่บรรทัด “รอบล่าสุด”"));
+            }
+        },
+
+        /** @param {object} t topology from the server */
+        checkDiscovery(t) {
+            if (!t) {
+                return;
+            }
+            if (t.running === true) {
+                this.trackDiscovery(false);
+                this.disc.sawRunning = true;
+                this.disc.lastSignal = Date.now();
+                return;
+            }
+            if (!this.disc) {
+                return;
+            }
+            const d = t.discovery;
+            if (d?.finishedAt && d.finishedAt !== this.disc.prevFinished) {
+                this.endDiscovery(this.L(`✓ Discovery finished: ${d.okCount} answered, ${d.failedCount} failed.`, `✓ ค้นพบเสร็จแล้ว: ตอบ ${d.okCount}, ล้มเหลว ${d.failedCount}`));
+            } else if (this.disc.sawRunning && t.running === false) {
+                this.endDiscovery(this.L("Discovery ended.", "การค้นพบสิ้นสุดแล้ว"));
+            }
+        },
+
         async startDiscovery() {
+            if (this.running) {
+                return;
+            }
             this.discMsg = "";
-            this.busy = true;
+            this.progress = { total: 0, done: 0, ok: 0, failed: 0 };
+            this.trackDiscovery(true); // show "working" at once, before the server answers
             try {
                 await this.call("runTopologyDiscovery", {
                     community: this.community,
                     version: this.version,
                     ips: this.scope === "view" ? this.viewIps : null,
                 });
+                this.load();
             } catch (err) {
-                this.discMsg = err.message;
-            } finally {
-                this.busy = false;
+                if (/already in progress/i.test(err.message) && this.disc) {
+                    this.disc.mine = false;
+                    this.discNote = this.L("A run was already in progress: showing its status.", "มีรอบที่กำลังทำงานอยู่แล้ว กำลังติดตามสถานะของรอบนั้น (ไม่ต้องกดซ้ำ)");
+                } else if (err.message === "no reply") {
+                    this.discNote = this.L("The server has not answered yet, still watching.", "server ยังไม่ตอบกลับ กำลังติดตามสถานะต่อ");
+                } else {
+                    this.endDiscovery("");
+                    this.discMsg = err.message;
+                }
             }
         },
 
         async stopDiscovery() {
             try {
                 await this.call("stopTopologyDiscovery");
+                this.endDiscovery(this.L("Discovery stopped.", "หยุดการค้นพบแล้ว"));
+                this.load();
             } catch (err) {
                 this.discMsg = err.message;
             }
@@ -1904,10 +2204,14 @@ export default {
             if (!window.confirm(this.L("Remove these map data?", "ลบข้อมูลแผนที่ส่วนนี้?"))) {
                 return;
             }
+            this.working = this.L("Clearing…", "กำลังล้างข้อมูล…");
             try {
                 await this.call("clearTopology", what);
+                this.discDone = this.L("✓ Cleared.", "✓ ล้างข้อมูลแล้ว");
             } catch (err) {
                 this.discMsg = err.message;
+            } finally {
+                this.working = "";
             }
         },
 
@@ -1934,6 +2238,7 @@ export default {
                 return;
             }
             this.busy = true;
+            this.working = this.L("Clearing…", "กำลังล้างข้อมูล…");
             try {
                 await this.call("clearTopology", "auto");
                 this.cfgMsg = null;
@@ -1942,6 +2247,7 @@ export default {
                 this.dataPanelOpen = true;
                 this.discMsg = err.message;
             } finally {
+                this.working = "";
                 this.busy = false;
             }
         },
@@ -2044,8 +2350,7 @@ export default {
         // ── view ──
         relayout() {
             const name = (ip) => this.nodeByIp.get(ip)?.name || ip;
-            this.layout = markRaw(buildLayout(themeOf(this.theme), this.mapIps, this.graphEdges, this.rootIp, name, this.size));
-            this.layoutRev++;
+            this.layout = markRaw(buildLayout(themeOf(this.theme), this.mapIps, this.graphEdges, this.rootIp, name, this.size, this.fixedPos));
             if (!this.userMoved) {
                 this.fit();
             }
@@ -2060,6 +2365,12 @@ export default {
         focusNode(ip) {
             const p = this.layout.pos.get(ip);
             if (!p) {
+                // hidden device: selecting it puts it on the map, centre it once the layout is redone
+                if (this.selectedIp !== ip && this.nodeByIp.has(ip)) {
+                    this.userMoved = true;
+                    this.selectedIp = ip;
+                    this.$nextTick(() => this.layout.pos.has(ip) && this.focusNode(ip));
+                }
                 return;
             }
             this.statusFilter = "";
@@ -2093,6 +2404,12 @@ export default {
         setTheme(id) {
             this.theme = themeOf(id);
             writePref(THEME_KEY, this.theme);
+        },
+
+        toggleSavedPos() {
+            this.useSaved = !this.useSaved;
+            writePref(SAVED_POS_KEY, this.useSaved ? "1" : "0");
+            this.userMoved = false;
         },
 
         toggleAnimate() {
@@ -2140,6 +2457,9 @@ export default {
         onWheel(e) {
             const rect = e.currentTarget.getBoundingClientRect();
             this.zoomBy(Math.exp(-e.deltaY * 0.0015), e.clientX - rect.left, e.clientY - rect.top);
+            this.moving = true;
+            clearTimeout(this.movingTimer);
+            this.movingTimer = setTimeout(() => (this.moving = false), 160);
         },
 
         onDown(e) {
@@ -2160,6 +2480,7 @@ export default {
             if (Math.abs(dx) + Math.abs(dy) > 3) {
                 this.moved = true;
                 this.userMoved = true;
+                this.moving = true;
             }
             this.view = { ...this.view, x: this.drag.vx + dx, y: this.drag.vy + dy };
         },
@@ -2169,6 +2490,7 @@ export default {
                 this.selectedIp = ""; // click on the background clears the selection
             }
             this.drag = null;
+            this.moving = false;
         },
 
         toggleBrowserFullscreen() {
@@ -2249,6 +2571,21 @@ export default {
     padding: 12px;
     position: relative;
     z-index: 1;
+}
+.topo-running {
+    border: 2px solid var(--bs-primary, #5cdd8b);
+    border-radius: 10px;
+    padding: 8px 12px;
+    background: rgba(92, 221, 139, 0.12);
+}
+.topo-running.done {
+    border-width: 1px;
+    font-weight: 600;
+}
+.topo-spin {
+    width: 0.8rem;
+    height: 0.8rem;
+    vertical-align: -1px;
 }
 .topo-data {
     position: relative;
@@ -2409,6 +2746,7 @@ export default {
     cursor: grab;
     touch-action: none;
     color: var(--ink);
+    contain: layout paint; /* whatever moves inside never makes the browser repaint the page around it */
 }
 .topo-canvas.t-web {
     background: radial-gradient(ellipse at 50% 45%, #141b2b 0%, #070a12 60%, #000 100%);
@@ -2531,7 +2869,7 @@ export default {
 
 /* ── links ── */
 .edges {
-    animation: fade-in 0.9s ease-out 0.25s both;
+    animation: fade-in 0.5s ease-out;
 }
 .edge {
     fill: none;
@@ -2627,7 +2965,7 @@ export default {
     --c: #98a1b0;
     cursor: pointer;
     outline: none;
-    transition: transform 0.8s cubic-bezier(0.22, 0.8, 0.25, 1), opacity 0.2s ease;
+    transition: opacity 0.2s ease;
 }
 .node.s-up {
     --c: #4ee08a;
@@ -2642,7 +2980,7 @@ export default {
     --c: #4d78ff;
 }
 .pop {
-    animation: pop-in 0.6s cubic-bezier(0.3, 1.5, 0.5, 1) var(--d, 0s) both;
+    animation: pop-in 0.6s cubic-bezier(0.3, 1.5, 0.5, 1) var(--d, 0s) backwards; /* backwards only: a finished animation must not stay attached to every device */
 }
 @keyframes pop-in {
     from {
@@ -2773,6 +3111,61 @@ export default {
 }
 .topo-canvas.still .ambient {
     display: none;
+}
+/* dragging or zooming: everything holds still for a moment, so the map follows the pointer */
+.topo-canvas.moving * {
+    animation-play-state: paused !important;
+}
+
+/* ── effects: a few elements only, no filters / blur / blend modes ── */
+.sel-ring {
+    fill: none;
+    stroke: var(--sel);
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-dasharray: 4 7;
+    pointer-events: none;
+    animation: spin 8s linear infinite;
+}
+.sel-ring.run {
+    animation: dash-run 1.2s linear infinite;
+}
+@keyframes spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+@keyframes dash-run {
+    to {
+        stroke-dashoffset: -22;
+    }
+}
+.t-cyber .node.card.s-down .body {
+    animation: card-alarm 1.6s ease-in-out infinite;
+}
+@keyframes card-alarm {
+    50% {
+        stroke-opacity: 0.3;
+    }
+}
+.t-cyber .node.s-down .halo {
+    opacity: 0.34;
+}
+.topo-canvas .node:hover .halo,
+.topo-canvas .node.sel .halo {
+    opacity: 0.4;
+}
+.t-cyber .node.beat .halo {
+    animation: breathe 3.6s ease-in-out var(--d, 0s) infinite;
+}
+.edge.sel:not(.down) {
+    stroke-dasharray: 9 6;
+    animation: flow 1.1s linear infinite;
+}
+@keyframes flow {
+    to {
+        stroke-dashoffset: -30;
+    }
 }
 /* the Animation button switches every blinking / moving effect (red ripple, red links, green pulse) */
 

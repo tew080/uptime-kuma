@@ -233,7 +233,7 @@ function normalizeUplink(u) {
 }
 
 /**
- * Save node positions of the editor (no topology push: nothing else depends on them).
+ * Save node positions of the editor. The map page uses them too, so a (debounced) topology push follows.
  * @param {Object<string, {x: number, y: number}>} positions ip -> position
  * @param {boolean} replace true = drop every stored position first (auto layout)
  * @returns {{count: number}} stored positions
@@ -242,6 +242,7 @@ function setLayout(positions, replace) {
     const clean = normalizeLayout(positions);
     store.layout = replace ? clean : { ...(store.layout || {}), ...clean };
     saveStore();
+    pushTopology();
     return { count: Object.keys(store.layout).length };
 }
 

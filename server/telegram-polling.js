@@ -222,6 +222,12 @@ async function _pollingLoop(token) {
             ).finally(() => clearTimeout(timer));
 
             if (!res.ok) {
+                // Telegram answers a wrong / revoked token with HTTP 401 (or 404): retrying every 5 s forever only fills the log
+                if (res.status === 401 || res.status === 404) {
+                    log.warn("telegram-polling", `Invalid token ${shortToken} (HTTP ${res.status}), stopping polling.`);
+                    pollingTokens.set(token, false);
+                    return;
+                }
                 log.warn("telegram-polling", `getUpdates HTTP ${res.status} for ${shortToken}`);
                 await _sleep(5_000);
                 continue;

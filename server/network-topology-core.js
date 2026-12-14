@@ -646,6 +646,22 @@ function parseCdp(vbs) {
  * @param {Map<string, object[]>} neighborsByIp neighbours per polled device
  * @returns {{edges: {a: string, b: string, ports: {aPort: string, bPort: string, via: string[]}[]}[], unresolved: {ip: string, sysName: string, ips: string[], via: string}[]}} edges + neighbours that could not be mapped
  */
+/**
+ * Does `long` contain `short` without cutting a number in half? ("sw12" is not inside "sw123")
+ * @param {string} long text to search in
+ * @param {string} short text to look for
+ * @returns {boolean} true when found on a number boundary
+ */
+function containsToken(long, short) {
+    if (!long.includes(short)) {
+        return false;
+    }
+    const esc = short.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const before = /^\d/.test(short) ? "(?<!\\d)" : "";
+    const after = /\d$/.test(short) ? "(?!\\d)" : "";
+    return new RegExp(before + esc + after).test(long);
+}
+
 function resolveNeighbors(devices, neighborsByIp) {
     const macIdx = new Map();
     /** @type {Map<string, string|null>} key -> ip (null = ambiguous) */
@@ -678,7 +694,11 @@ function resolveNeighbors(devices, neighborsByIp) {
             return undefined;
         }
         // 1) exact key hit (including compact forms from nameKeys)
+        //    short / numbers-only remote keys ("73", "fl1") are too weak to identify a device alone
         for (const k of nameKeys(raw)) {
+            if (k.length < 5 || /^\d+$/.test(k)) {
+                continue;
+            }
             const hit = nameIdx.get(k);
             if (hit) {
                 return hit;
@@ -702,7 +722,7 @@ function resolveNeighbors(devices, neighborsByIp) {
                     // prefer compact compare so "dc-5" ↔ "dc5"
                     const a = compactName(dk);
                     const b = compactName(rk);
-                    return a === b || (a.length >= 4 && b.length >= 4 && (a.includes(b) || b.includes(a)));
+                    return a === b || (a.length >= 4 && b.length >= 4 && (containsToken(a, b) || containsToken(b, a)));
                 })) {
                     candidates.add(ip);
                     break;
