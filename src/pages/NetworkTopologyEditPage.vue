@@ -2451,6 +2451,12 @@ export default {
     display: flex;
     gap: 10px;
 }
+.edit-body {
+    background-color: #f8fafc;
+}
+.dark .edit-body {
+    background-color: #0b1220;
+}
 .edit-canvas {
     position: relative;
     flex: 1 1 auto;

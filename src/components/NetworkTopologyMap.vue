@@ -337,7 +337,7 @@
                                     :key="n.ip"
                                     class="node"
                                     :class="['s-' + n.status, { sel: n.ip === selectedIp, dim: n.dim, card: n.card, hub: n.hub, beat: n.beat, linked: n.linked, unlinked: !n.linked }]"
-                                    :style="{ transform: `translate(${n.x}px, ${n.y}px)` }"
+                                    :transform="`translate(${n.x},${n.y})`"
                                     tabindex="0"
                                     role="button"
                                     :aria-label="n.name + ' ' + n.ip"
@@ -346,18 +346,18 @@
                                     @dblclick.stop="openDetails(n)"
                                     @keydown.enter="select(n.ip)"
                                 >
-                                    <circle v-if="n.status === 'down'" class="ripple" :r="n.r + 3" />
-                                    <circle v-if="n.status === 'down'" class="ripple late" :r="n.r + 3" />
+                                    <circle v-if="n.status === 'down' && rippleIps.has(n.ip)" class="ripple" :r="n.r + 3" />
+                                    <circle v-if="n.status === 'down' && rippleIps.has(n.ip)" class="ripple late" :r="n.r + 3" />
                                     <circle v-if="n.ip === selectedIp && !n.card" class="sel-ring" :r="n.r + 10" />
                                     <rect v-else-if="n.ip === selectedIp" class="sel-ring run" x="-60" y="-21" width="120" height="42" rx="13" />
-                                    <g class="pop" :style="n.style">
+                                    <g class="pop" :style="n.style" :transform="n.card ? `scale(${cardScales.get(n.ip) || 1})` : null">
                                         <template v-if="n.card">
                                             <rect class="body" x="-54" y="-15" width="108" height="30" rx="7" />
                                             <circle class="led" cx="-42" cy="0" r="6.5" />
                                             <text class="mark" x="-42" y="3" text-anchor="middle">{{ n.mark }}</text>
                                             <text class="card-text" x="-32" y="4">{{ n.short }}</text>
                                         </template>
-                                        <template v-else>
+                                        <template v-else-if="!n.card">
                                             <circle class="halo" :r="n.r + 6" />
                                             
                                             <circle class="body" :r="n.r" />
@@ -365,15 +365,18 @@
                                             <circle v-else class="core" cx="-2.5" cy="-2.5" r="2.2" />
                                         </template>
                                     </g>
+                                    <g
+                                        v-if="tagOf(n)"
+                                        class="tag"
+                                        :class="{ down: tagOf(n).down, strong: tagOf(n).strong }"
+                                        :transform="`translate(0,${tagOf(n).y0}) scale(${tagOf(n).s})`"
+                                    >
+                                        <rect :x="-tagOf(n).w / 2" y="0" :width="tagOf(n).w" :height="tagOf(n).h" :rx="tagOf(n).h / 2" />
+                                        <circle class="tag-led" :cx="-tagOf(n).w / 2 + tagOf(n).h * 0.55" :cy="tagOf(n).h / 2" :r="tagOf(n).h * 0.22" />
+                                        <text :x="-tagOf(n).w / 2 + tagOf(n).h * 0.95" :y="tagOf(n).ty" :style="{ fontSize: tagOf(n).fs + 'px' }">{{ tagOf(n).text }}</text>
+                                    </g>
                                     <title>{{ n.name }} · {{ n.ip }}{{ n.downFor ? " · " + n.downFor : "" }}</title>
                                 </g>
-                            </g>
-                        </g>
-                        <!-- Labels are drawn in screen space: always readable and never overlapping -->
-                        <g class="labels">
-                            <g v-for="l in labels" :key="l.key" :transform="`translate(${l.x},${l.y})`" :class="{ down: l.down, strong: l.strong }">
-                                <rect :x="-l.w / 2" y="0" :width="l.w" height="17" rx="8.5" />
-                                <text y="12" text-anchor="middle">{{ l.text }}</text>
                             </g>
                         </g>
                     </svg>
@@ -469,6 +472,7 @@ const ANIMATE_KEY = "networkMapAnimate";
 const SAVED_POS_KEY = "networkMapUseSaved";
 const MAX_PULSES = 48; // every moving dot is repainted each frame: a few are enough to show the flow
 const MAX_LABELS = 140;
+const RIPPLE_MAX = 40; // only the longest-down devices pulse: hundreds of infinite animations stall the browser
 
 // <pure>
 const GAP = 38; // minimum centre-to-centre distance in world units. Positions are never shrunk: the camera zooms instead.
@@ -494,6 +498,11 @@ function isIpv4(s) {
 }
 
 /** Shorten in the middle: device names usually differ at the end (floor, number). */
+/** True when two screen boxes overlap (a 2px margin keeps them apart) */
+function boxesHit(a, b) {
+    return a.l < b.r + 2 && b.l < a.r + 2 && a.t < b.b + 2 && b.t < a.b + 2;
+}
+
 function shortName(name, max) {
     const s = String(name);
     if (s.length <= max) {
@@ -945,6 +954,46 @@ function separateNodes(pos, minDist = GAP) {
     }
 }
 
+/**
+ * Pushes apart device cards and leaf dots whose real footprints overlap.
+ * Cards are wide rectangles, so a point-distance check (separateNodes) lets them sit on top of each other.
+ * Only x moves: a row stays a row, and links are redrawn from the final positions.
+ */
+function separateBoxes(pos, passes = 40) {
+    const GAP_X = 10;
+    const items = [ ...pos.values() ].map((p) => ({
+        p,
+        hw: (p.card ? CARD_W + 8 : GAP * 0.6) / 2,
+        hh: (p.card ? CARD_H + 8 : GAP * 0.6) / 2,
+    }));
+    const reach = CARD_W + 8 + GAP_X; // widest possible pair distance that can still overlap
+    for (let pass = 0; pass < passes; pass++) {
+        items.sort((a, b) => a.p.x - b.p.x);
+        let moved = false;
+        for (let i = 0; i < items.length; i++) {
+            const a = items[i];
+            for (let j = i + 1; j < items.length; j++) {
+                const b = items[j];
+                const dx = b.p.x - a.p.x;
+                if (dx > reach) {
+                    break; // sorted by x: nothing further right can overlap a
+                }
+                const dy = Math.abs(b.p.y - a.p.y);
+                const need = a.hw + b.hw + GAP_X;
+                if (dx < need && dy < a.hh + b.hh) {
+                    const push = (need - dx) / 2;
+                    a.p.x -= push;
+                    b.p.x += push;
+                    moved = true;
+                }
+            }
+        }
+        if (!moved) {
+            break;
+        }
+    }
+}
+
 /** Organic force-directed layout (neural net), seeded from the radial layout so it is deterministic. */
 function neuralLayout(c, adj, aspect) {
     const { pos } = radialLayout(c, 4, aspect);
@@ -1099,7 +1148,11 @@ function buildLayout(theme, ips, edges, rootIp, nameOf = (x) => x, viewport = { 
             }
             return r;
         });
-        return packComponents(parts, forest.orphans, aspect);
+        const packed = packComponents(parts, forest.orphans, aspect);
+        if (theme === "tree" || theme === "cyber") {
+            separateBoxes(packed.pos);
+        }
+        return packed;
     };
 
     // try several cluster shapes and keep the one that can be shown at the largest zoom
@@ -1412,6 +1465,46 @@ export default {
             return !this.fullPage || this.dataPanelOpen;
         },
 
+        /** Larger screens get larger tags (in map units, so they also follow the zoom) */
+        labelScale() {
+            const w = this.size.w;
+            return w >= 1900 ? 1.35 : w >= 1400 ? 1.15 : 1;
+        },
+
+        /**
+         * Display scale of every hub card. Zoomed out, a hub is enlarged on screen so it stays readable,
+         * but never so far that it reaches a neighbouring hub (the layout's own spacing sets the limit).
+         */
+        cardScales() {
+            const k = this.view.k;
+            const want = Math.min(3, Math.max(1, 0.8 / k));
+            const cards = this.drawNodes.filter((n) => n.card);
+            const out = new Map();
+            for (const a of cards) {
+                let cap = want;
+                for (const b of cards) {
+                    if (a === b) {
+                        continue;
+                    }
+                    const dx = Math.abs(b.x - a.x);
+                    const dy = Math.abs(b.y - a.y);
+                    if (dy < 30 && dx > 0) {
+                        cap = Math.min(cap, (dx - 8) / 108); // side by side: the widths must fit between centres
+                    }
+                    if (dx < 108 && dy > 0) {
+                        cap = Math.min(cap, (dy - 8) / 30); // one above the other: the heights must fit
+                    }
+                }
+                out.set(a.ip, Math.max(1, cap));
+            }
+            return out;
+        },
+
+        /** Tag of each device, keyed by IP, for the device's own group */
+        labelMap() {
+            return new Map(this.labels.map((l) => [ l.key, l ]));
+        },
+
         graphNodes() {
             // === TOPOLOGY_DEMO begin (removable) ===
             const sourceRows = this.demoOn && this.demoPack ? this.demoPack.rows : this.rows;
@@ -1680,6 +1773,11 @@ export default {
             return out;
         },
 
+        /** The devices that pulse: the longest-down ones only, so the map stays smooth with many down devices */
+        rippleIps() {
+            return new Set(this.downNodes.slice(0, RIPPLE_MAX).map((n) => n.ip));
+        },
+
         /** Moving dots (decoration, not traffic): only where both ends are up, tree links first */
         pulses() {
             const healthy = this.stale ? [] : this.drawEdges.filter((e) => e.live && !e.dim);
@@ -1726,15 +1824,24 @@ export default {
             return (Math.round(Math.min(3, Math.max(1, 0.9 / this.view.k)) * 10) / 10).toFixed(1);
         },
 
-        /** Screen-space labels placed by priority; a label that would overlap another one is skipped */
+        /**
+         * Name tags placed by priority. A tag is only kept when it covers no device and no other tag on screen.
+         * Tags keep a readable size when the map is zoomed out, and show more of the name when zoomed in.
+         */
         labels() {
             const { k, x, y } = this.view;
             const focus = this.selectedIp;
             const everyone = this.graphNodes.length <= 40 || k >= 1.25;
+            const scale = this.labelScale;
+            const charW = 6.4 * scale; // map units
+            const h = Math.round(17 * scale); // map units
+            const fs = 11 * scale; // map units
+            const s = Math.min(3, Math.max(1, 0.8 / k)); // grows when zoomed out so it stays readable
+            const maxLabels = Math.round(MAX_LABELS * scale * scale);
             const list = [];
             for (const n of this.drawNodes) {
-                if (n.dim || (n.card && k >= 0.55)) {
-                    continue; // tree cards already carry their own name
+                if (n.dim || n.card) {
+                    continue; // a hub already carries its own name
                 }
                 const down = n.status === "down";
                 let rank = 4;
@@ -1752,21 +1859,46 @@ export default {
                 }
             }
             list.sort((a, b) => a.rank - b.rank || (a.n.level ?? 9) - (b.n.level ?? 9) || b.deg - a.deg);
+
+            // footprint of every device on screen: a tag must not cover one of them
+            const devices = this.drawNodes.map((n) => {
+                const cx = n.x * k + x;
+                const cy = n.y * k + y;
+                if (n.card) {
+                    const cs = this.cardScales.get(n.ip) || 1;
+                    return { ip: n.ip, l: cx - 54 * k * cs, r: cx + 54 * k * cs, t: cy - 15 * k * cs, b: cy + 15 * k * cs };
+                }
+                const rr = Math.max((n.r || 6) * k, 3);
+                return { ip: n.ip, l: cx - rr, r: cx + rr, t: cy - rr, b: cy + rr };
+            });
+
             const out = [];
+            const placed = [];
             for (const { n, rank, down } of list) {
-                const name = shortName(n.name, 20);
+                // more of the name when zoomed in (e.g. the IP suffix 200.143)
+                const name = shortName(n.name, k >= 1.3 ? 32 : k >= 0.95 ? 24 : 16);
                 const text = down && n.downFor ? `${name} · ${n.downFor}` : name;
-                const w = text.length * 6.4 + 14;
+                const padL = h * 0.95; // room for the status LED on the left
+                const w = text.length * charW + 14 + padL; // map units
+                const y0 = n.r + 3; // map units, below the device
                 const sx = n.x * k + x;
-                const sy = n.y * k + y + (n.card ? 15 : n.r) * k + 3;
-                if (sx < -w || sx > this.size.w + w || sy < -20 || sy > this.size.h) {
+                const top = n.y * k + y + y0 * k;
+                const sw = w * k * s;
+                const sh = h * k * s;
+                const box = { l: sx - sw / 2, r: sx + sw / 2, t: top, b: top + sh };
+                if (box.r < 0 || box.l > this.size.w || box.b < 0 || box.t > this.size.h) {
                     continue;
                 }
-                if (rank > 0 && out.some((o) => Math.abs(o.x - sx) < (o.w + w) / 2 + 3 && Math.abs(o.y - sy) < 19)) {
-                    continue;
+                if (rank > 0) {
+                    const hitsDevice = devices.some((d) => d.ip !== n.ip && boxesHit(box, d));
+                    const hitsTag = placed.some((b) => boxesHit(box, b));
+                    if (hitsDevice || hitsTag) {
+                        continue;
+                    }
                 }
-                out.push({ key: n.ip, x: sx, y: sy, w, text, down, strong: rank === 0 });
-                if (out.length >= MAX_LABELS) {
+                placed.push(box);
+                out.push({ key: n.ip, w, h, fs, ty: h - 5 * scale, y0, s, text, down, strong: rank === 0 });
+                if (out.length >= maxLabels) {
                     break;
                 }
             }
@@ -2417,6 +2549,11 @@ export default {
             writePref(ANIMATE_KEY, this.animate ? "1" : "0");
         },
 
+        /** The name tag of a device, or null when this device's tag is hidden at the current zoom */
+        tagOf(n) {
+            return this.labelMap.get(n.ip) || null;
+        },
+
         measure() {
             const el = this.$refs.wrap;
             if (el && el.clientWidth > 0 && el.clientHeight > 0) {
@@ -2868,15 +3005,11 @@ export default {
 }
 
 /* ── links ── */
-.edges {
-    animation: fade-in 0.5s ease-out;
-}
 .edge {
     fill: none;
     stroke: var(--edge);
     stroke-width: calc(1.2px * var(--z));
     stroke-linecap: round;
-    transition: opacity 0.2s ease;
 }
 .edge.tree {
     stroke: var(--edge-main);
@@ -2901,7 +3034,6 @@ export default {
     stroke-linecap: round;
     opacity: 0.55;
     pointer-events: none;
-    transition: opacity 0.2s ease;
 }
 .edge-tint.dim {
     opacity: 0.06;
@@ -2965,7 +3097,6 @@ export default {
     --c: #98a1b0;
     cursor: pointer;
     outline: none;
-    transition: opacity 0.2s ease;
 }
 .node.s-up {
     --c: #4ee08a;
@@ -2978,20 +3109,6 @@ export default {
 }
 .node.s-maintenance {
     --c: #4d78ff;
-}
-.pop {
-    animation: pop-in 0.6s cubic-bezier(0.3, 1.5, 0.5, 1) var(--d, 0s) backwards; /* backwards only: a finished animation must not stay attached to every device */
-}
-@keyframes pop-in {
-    from {
-        opacity: 0;
-        transform: scale(0.2);
-    }
-}
-@keyframes fade-in {
-    from {
-        opacity: 0;
-    }
 }
 .node .body {
     fill: var(--c);
@@ -3084,22 +3201,27 @@ export default {
     opacity: 0.18;
 }
 
-/* ── labels ── */
-.labels {
+/* ── tags: the name badge that belongs to a device (drawn inside the device, so it zooms with it) ── */
+.tag {
     pointer-events: none;
 }
-.labels rect {
+.tag rect {
     fill: var(--chip);
     stroke: var(--chip-line);
+    stroke-width: 1;
 }
-.labels text {
+.tag text {
     fill: var(--ink);
     font-size: 11px;
 }
-.labels .strong text {
+.tag .tag-led {
+    fill: var(--c, #98a1b0);
+    stroke: none;
+}
+.tag.strong text {
     font-weight: 700;
 }
-.labels .down rect {
+.tag.down rect {
     stroke: #ff4d5e;
 }
 
@@ -3288,6 +3410,12 @@ export default {
 }
 
 /* ── enterprise (id "cyber"): follows the app's light / dark mode, calm unless something is wrong ── */
+.topo-body {
+    background-color: #f8fafc;
+}
+.dark .topo-body {
+    background-color: #0b1220;
+}
 .topo-canvas.t-cyber {
     --edge: rgba(71, 85, 105, 0.4);
     --edge-main: rgba(51, 65, 85, 0.72);
@@ -3393,7 +3521,6 @@ export default {
     color: #231a00;
 }
 .topo-canvas.stale svg {
-    filter: grayscale(0.85);
     opacity: 0.65;
 }
 .topo-canvas.stale .ripple,
@@ -3515,5 +3642,16 @@ export default {
 .lg-unlinked {
     border-top-style: dashed;
     border-top-color: #94a3b8;
+}
+
+/* large monitors: the status panels scale up so they can be read from across the room */
+@media (min-width: 1400px) {
+    .down-list {
+        width: 280px;
+        font-size: 14px;
+    }
+    .banner {
+        font-size: 15px;
+    }
 }
 </style>
